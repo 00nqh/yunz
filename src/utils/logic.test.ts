@@ -190,8 +190,8 @@ test('parseGuideBlocks and lookupOrders and normalizeSettings behave determinist
   assert.equal(lookupOrders(orders, 'unknown').length, 0);
 });
 
-test('SAMPLE_CATEGORIES contains exactly Skill, Intro, Màu, and Code', () => {
-  assert.deepEqual([...SAMPLE_CATEGORIES], ['Skill', 'Intro', 'Màu', 'Code']);
+test('SAMPLE_CATEGORIES contains exactly Skill, Intro, Màu, Code, and Pj', () => {
+  assert.deepEqual([...SAMPLE_CATEGORIES], ['Skill', 'Intro', 'Màu', 'Code', 'Pj']);
 });
 
 test('isShowcaseSample and filterSamples exclude non-showcase code videos from showcase grid', () => {

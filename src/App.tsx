@@ -89,7 +89,6 @@ import {
   consumeFortuneDraw,
   filterSamples,
   formatOrderSkillLabel,
-  formatSamplePrice,
   getLocalDateKey,
   getNextSampleCode,
   getRemainingFortuneDraws,
@@ -3106,12 +3105,6 @@ export default function App() {
                                 />
                                 <span>{s.likes || 0}</span>
                               </button>
-
-                              {s.price && s.price > 0 ? (
-                                <span className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#2a1019]/90 border border-[#e6be70]/60 text-[8px] font-bold text-[#fde68a]">
-                                  {formatSamplePrice(s.price)}
-                                </span>
-                              ) : null}
 
                               <span className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[8px] text-slate-200">
                                 {s.duration}s

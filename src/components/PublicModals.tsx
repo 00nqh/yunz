@@ -9,7 +9,6 @@ import {
 } from '../constants';
 import {
   DAILY_FORTUNE_LIMIT,
-  formatSamplePrice,
   isShowcaseSample,
   paginateSamples,
 } from '../utils/logic';
@@ -1107,9 +1106,6 @@ export function PublicModals({
                             }`}
                           >
                             {picked ? '✓ 1/1' : '+ Chọn'}
-                          </span>
-                          <span className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#2a1019]/90 border border-[#e6be70]/60 text-[9px] font-bold text-[#fde68a]">
-                            {formatSamplePrice(s.price)}
                           </span>
                         </div>
                         <div className="p-1.5 bg-black/50 text-center space-y-0.5">

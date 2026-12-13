@@ -38,6 +38,7 @@ export const SAMPLE_CATEGORIES: readonly string[] = [
   'Intro',
   'Màu',
   'Code',
+  'Pj',
 ];
 
 export const ORDER_SERVICES: readonly OrderServiceOption[] = [
