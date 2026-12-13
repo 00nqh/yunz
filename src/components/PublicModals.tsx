@@ -1196,10 +1196,23 @@ export function PublicModals({
                   {fortuneSample.code} • {fortuneSample.title}
                 </p>
 
-                {Array.isArray(qrUrlsMap[fortuneSample.id]) &&
-                  qrUrlsMap[fortuneSample.id].map((qr, i) => (
+                {(() => {
+                  const externalQrs: QrAsset[] = Array.isArray(
+                    fortuneSample.qrUrls
+                  )
+                    ? fortuneSample.qrUrls.map((url, idx) => ({
+                        url,
+                        name: `${(fortuneSample.code || 'QR').replace('#', '')}_QR_${idx + 1}.png`,
+                      }))
+                    : [];
+                  const localQrs = Array.isArray(qrUrlsMap[fortuneSample.id])
+                    ? qrUrlsMap[fortuneSample.id]
+                    : [];
+                  const combinedQrs =
+                    externalQrs.length > 0 ? externalQrs : localQrs;
+                  return combinedQrs.map((qr, i) => (
                     <div
-                      key={i}
+                      key={`${qr.url}_${i}`}
                       className="rounded-2xl p-3 bg-black/40 border border-white/10 space-y-2"
                     >
                       <img
@@ -1209,6 +1222,8 @@ export function PublicModals({
                       />
                       <a
                         href={qr.url}
+                        target="_blank"
+                        rel="noreferrer"
                         download={qr.name}
                         className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/10 text-[#fde68a] font-semibold"
                       >
@@ -1216,7 +1231,8 @@ export function PublicModals({
                         <span>Tải Ảnh QR Gốc #{i + 1}</span>
                       </a>
                     </div>
-                  ))}
+                  ));
+                })()}
 
                 {fortuneSample.codeType === 'long_drv' &&
                   fortuneSample.drvUrl && (

@@ -56,9 +56,13 @@ export interface SampleItem {
   hasIdbVideo?: boolean;
   hasIdbThumb?: boolean;
   videoUrl?: string;
+  thumbUrl?: string;
   qrKeys?: string[];
+  qrUrls?: string[];
   drvUrl?: string;
   vipPin?: string;
+  isCloudSynced?: boolean;
+  createdAtMs?: number;
 }
 
 export interface QrAsset {
@@ -84,6 +88,8 @@ export interface SkillPoll {
   rightHasCustomVideo: boolean;
   leftHasCustomThumb?: boolean;
   rightHasCustomThumb?: boolean;
+  leftVideoUrl?: string;
+  rightVideoUrl?: string;
 }
 
 export interface OrderServiceOption {
@@ -96,6 +102,7 @@ export interface OrderServiceOption {
 }
 
 export interface OrderTicket {
+  id?: string;
   ticketId: string;
   date: string;
   client: string;
@@ -108,6 +115,8 @@ export interface OrderTicket {
   needPrivacy: boolean;
   idea: string;
   priceDisplay: string;
+  status?: 'pending' | 'completed' | 'cancelled';
+  createdAtMs?: number;
 }
 
 export interface GuestNote {
@@ -115,6 +124,7 @@ export interface GuestNote {
   author: string;
   text: string;
   time: string;
+  createdAtMs?: number;
 }
 
 export interface CustomTrackRecord {
@@ -122,6 +132,8 @@ export interface CustomTrackRecord {
   name: string;
   hasIdbBlob: boolean;
   externalUrl: string;
+  isCloudSynced?: boolean;
+  createdAtMs?: number;
 }
 
 export interface PlayableTrack {

@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const rootDir = process.cwd();
+const rulesText = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+const blueprint = JSON.parse(
+  fs.readFileSync(path.join(rootDir, 'firebase-blueprint.json'), 'utf8')
+) as {
+  entities: Record<string, { required?: string[]; properties: Record<string, unknown> }>;
+  firestore: Record<string, { schema: { $ref: string } | string; description: string }>;
+};
+
+test('firestore.rules starts with rules_version 2 and global default-deny catch-all', () => {
+  assert.match(rulesText, /^rules_version = '2';/);
+  const catchAllIndex = rulesText.indexOf('match /{document=**}');
+  const firstCollectionIndex = rulesText.indexOf('match /admins/{uid}');
+  assert.ok(catchAllIndex > 0, 'Global default-deny catch-all must exist');
+  assert.ok(
+    catchAllIndex < firstCollectionIndex,
+    'Global default-deny catch-all must be first match block'
+  );
+  assert.match(
+    rulesText,
+    /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/
+  );
+});
+
+test('every collection in firebase-blueprint.json has a matching rule block in firestore.rules', () => {
+  for (const collectionPath of Object.keys(blueprint.firestore)) {
+    assert.ok(
+      rulesText.includes(`match ${collectionPath}`),
+      `Missing match block in firestore.rules for blueprint path: ${collectionPath}`
+    );
+  }
+});
+
+test('Dirty Dozen #1 & #2: enforces email_verified == true and blocks client writes to /admins', () => {
+  assert.match(rulesText, /request\.auth\.token\.email_verified == true/);
+  assert.match(
+    rulesText,
+    /match \/admins\/\{uid\}[\s\S]*?allow write: if false;/
+  );
+});
+
+test('Dirty Dozen #4 & #5: sample likes and poll votes use strict affectedKeys().hasOnly and +/-1 delta', () => {
+  assert.match(
+    rulesText,
+    /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['likes', 'updatedAt'\]\)/
+  );
+  assert.match(
+    rulesText,
+    /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['leftVotes', 'rightVotes', 'updatedAt'\]\)/
+  );
+});
+
+test('Dirty Dozen #6, #7, #8, #9: PII orders & private webhook settings are strictly Admin-only for reads', () => {
+  assert.match(
+    rulesText,
+    /match \/orders\/\{orderId\}[\s\S]*?allow get: if isValidId\(orderId\) && isAdmin\(\);[\s\S]*?allow list: if isAdmin\(\);/
+  );
+  assert.match(
+    rulesText,
+    /match \/orders\/\{orderId\}[\s\S]*?incoming\(\)\.status == 'pending'/
+  );
+  assert.match(
+    rulesText,
+    /match \/settings\/private[\s\S]*?allow get: if isAdmin\(\);/
+  );
+});
+
+test('Dirty Dozen #10, #11, #12: enforces isValidId, server request.time timestamps, and no bare open read/write', () => {
+  assert.equal(rulesText.includes('allow read: if true'), false);
+  assert.equal(rulesText.includes('allow write: if true'), false);
+  assert.equal(rulesText.includes('allow get: if true'), false);
+  assert.equal(rulesText.includes('allow list: if true'), false);
+  assert.match(rulesText, /incoming\(\)\.createdAt == request\.time/);
+  assert.match(rulesText, /incoming\(\)\.updatedAt == request\.time/);
+  assert.match(rulesText, /isSafeOptionalUrl/);
+});

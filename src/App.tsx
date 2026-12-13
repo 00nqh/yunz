@@ -8,6 +8,27 @@ import {
   X,
 } from 'lucide-react';
 import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  Timestamp,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  increment,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
   DEFAULT_POLL,
   FILTER_TAGS,
   INITIAL_DEMO_SAMPLES,
@@ -17,6 +38,13 @@ import {
   SHOWCASE_PAGE_SIZE,
   getThemeConfig,
 } from './constants';
+import {
+  OperationType,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+} from './firebase';
 import type {
   ActiveModalType,
   AspectRatioOption,
@@ -35,11 +63,23 @@ import type {
   ThemeMode,
 } from './types';
 import {
+  buildCustomTrackFirestoreFields,
+  buildGuestNoteFirestoreFields,
+  buildOrderFirestoreFields,
+  buildPavilionSettingsFields,
+  buildPollFirestoreFields,
+  buildPrivateSettingsFields,
+  buildSampleFirestoreFields,
+  isOwnerAdminUser,
+  parseQrUrlsInput,
+  sanitizeExternalUrl,
+  sanitizeFirestoreId,
+} from './utils/firestorePayloads';
+import {
   calculateOrderEstimate,
   calculatePollPercentages,
   calculateSkillShopEstimate,
   filterSamples,
-  hashSecretPin,
   isShowcaseSample,
   isValidExternalVideoUrl,
   lookupOrders,
@@ -68,6 +108,19 @@ import { CultivationSampleViewport } from './components/CultivationSampleViewpor
 import { PublicModals } from './components/PublicModals';
 import { AdminModals } from './components/AdminModals';
 
+function timestampToMs(val: unknown): number {
+  if (val instanceof Timestamp) return val.toMillis();
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toMillis' in val &&
+    typeof (val as { toMillis?: unknown }).toMillis === 'function'
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
+
 export default function App() {
   const [entered, setEntered] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -84,11 +137,36 @@ export default function App() {
     )
   );
 
-  const [samples, setSamples] = useState<SampleItem[]>(() =>
+  const [localSamples, setLocalSamples] = useState<SampleItem[]>(() =>
     sanitizeSamplesForStorage(
       safeGetStorage<SampleItem[]>('vdc_samples_v3', INITIAL_DEMO_SAMPLES)
     )
   );
+  const [cloudSamples, setCloudSamples] = useState<SampleItem[]>([]);
+  const [hasCloudSamples, setHasCloudSamples] = useState(false);
+
+  const samples = useMemo<SampleItem[]>(() => {
+    if (!hasCloudSamples || cloudSamples.length === 0) {
+      return localSamples;
+    }
+    const localById = new Map(localSamples.map((s) => [s.id, s]));
+    const cloudIds = new Set<string>();
+    const mergedCloud = cloudSamples.map((cs) => {
+      cloudIds.add(cs.id);
+      const localMatch = localById.get(cs.id);
+      return {
+        ...cs,
+        hasIdbVideo: localMatch?.hasIdbVideo,
+        hasIdbThumb: localMatch?.hasIdbThumb,
+        qrKeys: localMatch?.qrKeys,
+        isCloudSynced: true,
+      };
+    });
+    const localOnlyIdb = localSamples.filter(
+      (ls) => !cloudIds.has(ls.id) && Boolean(ls.hasIdbVideo)
+    );
+    return [...mergedCloud, ...localOnlyIdb];
+  }, [cloudSamples, hasCloudSamples, localSamples]);
 
   const [qrUrlsMap, setQrUrlsMap] = useState<Record<string, QrAsset[]>>({});
 
@@ -110,9 +188,21 @@ export default function App() {
   const musicTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const customAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  const [customTracks, setCustomTracks] = useState<CustomTrackRecord[]>(() =>
-    safeGetStorage<CustomTrackRecord[]>('vdc_custom_tracks_v1', [])
-  );
+  const [localCustomTracks, setLocalCustomTracks] = useState<
+    CustomTrackRecord[]
+  >(() => safeGetStorage<CustomTrackRecord[]>('vdc_custom_tracks_v1', []));
+  const [cloudCustomTracks, setCloudCustomTracks] = useState<
+    CustomTrackRecord[]
+  >([]);
+
+  const customTracks = useMemo<CustomTrackRecord[]>(() => {
+    const cloudIds = new Set(cloudCustomTracks.map((t) => t.id));
+    const localOnly = localCustomTracks.filter(
+      (t) => !cloudIds.has(t.id) && t.hasIdbBlob
+    );
+    return [...cloudCustomTracks, ...localOnly];
+  }, [cloudCustomTracks, localCustomTracks]);
+
   const [hideDefaultTracks, setHideDefaultTracks] = useState<boolean>(() =>
     safeGetStorage<boolean>('vdc_hide_default_tracks_v1', false)
   );
@@ -130,6 +220,7 @@ export default function App() {
     ...DEFAULT_POLL,
     ...safeGetStorage<Partial<SkillPoll>>('vdc_skill_poll_v3', {}),
   }));
+  const [hasCloudPoll, setHasCloudPoll] = useState(false);
   const [votedPollsMap, setVotedPollsMap] = useState<
     Record<string, 'left' | 'right'>
   >(() =>
@@ -181,17 +272,30 @@ export default function App() {
   const [sendingTalisman, setSendingTalisman] = useState(false);
   const [talismanSent, setTalismanSent] = useState(false);
 
-  const [ordersInbox, setOrdersInbox] = useState<OrderTicket[]>(() =>
+  const [localOrdersInbox, setLocalOrdersInbox] = useState<OrderTicket[]>(() =>
     safeGetStorage<OrderTicket[]>('vdc_orders_inbox_v3', [])
   );
+  const [cloudOrdersInbox, setCloudOrdersInbox] = useState<OrderTicket[]>([]);
 
-  /* -------------------- ĐỘNG PHỦ CHỦ CÁC - QUẢN TRỊ -------------------- */
-  const [ownerPinHash, setOwnerPinHash] = useState<string>(() =>
-    safeGetStorage<string>('vdc_owner_pin_hash_v3', '')
+  /* -------------------- FIREBASE AUTH & ĐỘNG PHỦ CHỦ CÁC -------------------- */
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isExtraDbAdmin, setIsExtraDbAdmin] = useState(false);
+  const [authSigningIn, setAuthSigningIn] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const isOwnerUnlocked = useMemo(
+    () => isOwnerAdminUser(authUser) || isExtraDbAdmin,
+    [authUser, isExtraDbAdmin]
   );
-  const [isOwnerUnlocked, setIsOwnerUnlocked] = useState(false);
-  const [showPinGate, setShowPinGate] = useState(false);
-  const [pinGateInput, setPinGateInput] = useState('');
+
+  const ordersInbox = useMemo<OrderTicket[]>(() => {
+    if (isOwnerUnlocked) {
+      return cloudOrdersInbox;
+    }
+    return localOrdersInbox;
+  }, [isOwnerUnlocked, cloudOrdersInbox, localOrdersInbox]);
+
+  const [showOwnerGate, setShowOwnerGate] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [studioTab, setStudioTab] = useState<StudioTabType>('upload');
   const emblemTapRef = useRef<number[]>([]);
@@ -206,18 +310,26 @@ export default function App() {
   const [formDrvUrl, setFormDrvUrl] = useState('');
   const [formVipPin, setFormVipPin] = useState('');
   const [formVideoUrl, setFormVideoUrl] = useState('');
+  const [formQrUrlsText, setFormQrUrlsText] = useState('');
   const [pendingVideoFile, setPendingVideoFile] = useState<File | null>(null);
   const [pendingVideoThumbBlob, setPendingVideoThumbBlob] =
     useState<Blob | null>(null);
   const [pendingVideoPreview, setPendingVideoPreview] = useState('');
   const [detectedDuration, setDetectedDuration] = useState(3.0);
   const [pendingQrFiles, setPendingQrFiles] = useState<File[]>([]);
+  const [savingSample, setSavingSample] = useState(false);
 
   const [pollTitleDraft, setPollTitleDraft] = useState(skillPoll.title);
   const [pollSubDraft] = useState(skillPoll.subtitle);
   const [pollLeftNameDraft, setPollLeftNameDraft] = useState(skillPoll.leftName);
   const [pollRightNameDraft, setPollRightNameDraft] = useState(
     skillPoll.rightName
+  );
+  const [pollLeftVideoUrlDraft, setPollLeftVideoUrlDraft] = useState(
+    skillPoll.leftVideoUrl || ''
+  );
+  const [pollRightVideoUrlDraft, setPollRightVideoUrlDraft] = useState(
+    skillPoll.rightVideoUrl || ''
   );
   const [pendingLeftPollBlob, setPendingLeftPollBlob] = useState<File | null>(
     null
@@ -241,7 +353,6 @@ export default function App() {
   });
 
   const [settingsDraft, setSettingsDraft] = useState<PavilionSettings>(settings);
-  const [newOwnerPinDraft, setNewOwnerPinDraft] = useState('');
 
   const [toastMsg, setToastMsg] = useState('');
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -334,8 +445,8 @@ export default function App() {
   useEffect(() => safeSetStorage('vdc_theme_mode', themeMode), [themeMode]);
   useEffect(() => safeSetStorage('vdc_settings_v3', settings), [settings]);
   useEffect(
-    () => safeSetStorage('vdc_samples_v3', sanitizeSamplesForStorage(samples)),
-    [samples]
+    () => safeSetStorage('vdc_samples_v3', sanitizeSamplesForStorage(localSamples)),
+    [localSamples]
   );
   useEffect(() => {
     setVisibleCount(SHOWCASE_PAGE_SIZE);
@@ -351,18 +462,284 @@ export default function App() {
     [votedPollsMap]
   );
   useEffect(
-    () => safeSetStorage('vdc_orders_inbox_v3', ordersInbox),
-    [ordersInbox]
+    () => safeSetStorage('vdc_orders_inbox_v3', localOrdersInbox),
+    [localOrdersInbox]
   );
   useEffect(() => safeSetStorage('vdc_guest_notes_v1', guestNotes), [guestNotes]);
   useEffect(
-    () => safeSetStorage('vdc_custom_tracks_v1', customTracks),
-    [customTracks]
+    () => safeSetStorage('vdc_custom_tracks_v1', localCustomTracks),
+    [localCustomTracks]
   );
   useEffect(
     () => safeSetStorage('vdc_hide_default_tracks_v1', hideDefaultTracks),
     [hideDefaultTracks]
   );
+
+  // Firebase Auth Readiness & Owner RBAC check
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setIsExtraDbAdmin(false);
+        return;
+      }
+      if (isOwnerAdminUser(user)) {
+        setIsExtraDbAdmin(false);
+        return;
+      }
+      if (user.emailVerified) {
+        void getDoc(doc(db, 'admins', user.uid))
+          .then((snap) => setIsExtraDbAdmin(snap.exists()))
+          .catch(() => setIsExtraDbAdmin(false));
+      } else {
+        setIsExtraDbAdmin(false);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Public Firestore real-time sync (readable by all visitors without login)
+  useEffect(() => {
+    if (!authReady) return;
+
+    const unsubSettings = onSnapshot(
+      doc(db, 'settings', 'pavilion'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const d = snap.data();
+        setSettings((prev) =>
+          normalizeSettings({
+            ...prev,
+            splashTitle: typeof d.splashTitle === 'string' ? d.splashTitle : prev.splashTitle,
+            splashSubtitle: typeof d.splashSubtitle === 'string' ? d.splashSubtitle : prev.splashSubtitle,
+            splashQuote: typeof d.splashQuote === 'string' ? d.splashQuote : prev.splashQuote,
+            pavilionName: typeof d.pavilionName === 'string' ? d.pavilionName : prev.pavilionName,
+            subQuote: typeof d.subQuote === 'string' ? d.subQuote : prev.subQuote,
+            marqueeText: typeof d.marqueeText === 'string' ? d.marqueeText : prev.marqueeText,
+            vipPasscode: typeof d.vipPasscode === 'string' ? d.vipPasscode : prev.vipPasscode,
+            customMp3Url: typeof d.customMp3Url === 'string' ? d.customMp3Url : prev.customMp3Url,
+            socialDiscord: typeof d.socialDiscord === 'string' ? d.socialDiscord : prev.socialDiscord,
+            socialFacebook: typeof d.socialFacebook === 'string' ? d.socialFacebook : prev.socialFacebook,
+            socialTiktok: typeof d.socialTiktok === 'string' ? d.socialTiktok : prev.socialTiktok,
+            tradeNotice: typeof d.tradeNotice === 'string' ? d.tradeNotice : prev.tradeNotice,
+            priceReference: typeof d.priceReference === 'string' ? d.priceReference : prev.priceReference,
+          })
+        );
+        if (typeof d.hideDefaultTracks === 'boolean') {
+          setHideDefaultTracks(d.hideDefaultTracks);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'settings/pavilion');
+      }
+    );
+
+    const unsubPoll = onSnapshot(
+      doc(db, 'polls', 'active'),
+      (snap) => {
+        if (!snap.exists()) return;
+        setHasCloudPoll(true);
+        const d = snap.data();
+        setSkillPoll((prev) => {
+          const sameRound = prev.pollId === d.pollId;
+          return {
+            ...prev,
+            pollId: typeof d.pollId === 'string' ? d.pollId : prev.pollId,
+            title: typeof d.title === 'string' ? d.title : prev.title,
+            subtitle: typeof d.subtitle === 'string' ? d.subtitle : prev.subtitle,
+            leftName: typeof d.leftName === 'string' ? d.leftName : prev.leftName,
+            rightName: typeof d.rightName === 'string' ? d.rightName : prev.rightName,
+            leftVotes: typeof d.leftVotes === 'number' ? d.leftVotes : prev.leftVotes,
+            rightVotes: typeof d.rightVotes === 'number' ? d.rightVotes : prev.rightVotes,
+            leftScene: (d.leftScene || prev.leftScene) as SkillPoll['leftScene'],
+            rightScene: (d.rightScene || prev.rightScene) as SkillPoll['rightScene'],
+            leftDuration: typeof d.leftDuration === 'number' ? d.leftDuration : prev.leftDuration,
+            rightDuration: typeof d.rightDuration === 'number' ? d.rightDuration : prev.rightDuration,
+            leftAspect: typeof d.leftAspect === 'string' ? d.leftAspect : prev.leftAspect,
+            rightAspect: typeof d.rightAspect === 'string' ? d.rightAspect : prev.rightAspect,
+            leftVideoUrl: typeof d.leftVideoUrl === 'string' ? d.leftVideoUrl : '',
+            rightVideoUrl: typeof d.rightVideoUrl === 'string' ? d.rightVideoUrl : '',
+            leftHasCustomVideo: sameRound ? prev.leftHasCustomVideo : false,
+            rightHasCustomVideo: sameRound ? prev.rightHasCustomVideo : false,
+            leftHasCustomThumb: sameRound ? prev.leftHasCustomThumb : false,
+            rightHasCustomThumb: sameRound ? prev.rightHasCustomThumb : false,
+          };
+        });
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'polls/active');
+      }
+    );
+
+    const samplesQuery = query(
+      collection(db, 'samples'),
+      where('isPublic', '==', true),
+      limit(150)
+    );
+    const unsubSamples = onSnapshot(
+      samplesQuery,
+      (snap) => {
+        const list: SampleItem[] = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              code: String(d.code || '#S01'),
+              title: String(d.title || 'Mẫu Trưng Bày'),
+              category: String(d.category || 'Skill'),
+              aspect: String(d.aspect || '9:16'),
+              duration: Number(d.duration) || 3.0,
+              software: String(d.software || '60fps'),
+              desc: String(d.desc || ''),
+              likes: Number(d.likes) || 0,
+              isNew: Boolean(d.isNew),
+              isDemo: Boolean(d.isDemo),
+              scene: (d.scene || 'lanterns') as SampleItem['scene'],
+              codeType: (d.codeType || 'none') as SampleCodeType,
+              locked: Boolean(d.locked),
+              videoUrl: typeof d.videoUrl === 'string' && d.videoUrl ? d.videoUrl : undefined,
+              thumbUrl: typeof d.thumbUrl === 'string' && d.thumbUrl ? d.thumbUrl : undefined,
+              qrUrls: Array.isArray(d.qrUrls)
+                ? d.qrUrls.filter((u): u is string => typeof u === 'string')
+                : [],
+              drvUrl: typeof d.drvUrl === 'string' ? d.drvUrl : '',
+              vipPin: typeof d.vipPin === 'string' ? d.vipPin : '',
+              isCloudSynced: true,
+              createdAtMs: timestampToMs(d.createdAt),
+            };
+          })
+          .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+        setCloudSamples(list);
+        setHasCloudSamples(list.length > 0);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'samples');
+      }
+    );
+
+    const notesQuery = query(
+      collection(db, 'guestNotes'),
+      where('isPublic', '==', true),
+      limit(60)
+    );
+    const unsubNotes = onSnapshot(
+      notesQuery,
+      (snap) => {
+        if (snap.empty) return;
+        const list: GuestNote[] = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              author: String(d.author || 'Khách ẩn danh'),
+              text: String(d.text || ''),
+              time: String(d.time || 'Hôm nay'),
+              createdAtMs: timestampToMs(d.createdAt),
+            };
+          })
+          .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+        setGuestNotes(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'guestNotes');
+      }
+    );
+
+    const tracksQuery = query(
+      collection(db, 'customTracks'),
+      where('isPublic', '==', true),
+      limit(30)
+    );
+    const unsubTracks = onSnapshot(
+      tracksQuery,
+      (snap) => {
+        const list: CustomTrackRecord[] = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              name: String(d.name || 'Bản nhạc'),
+              hasIdbBlob: false,
+              externalUrl: String(d.externalUrl || ''),
+              isCloudSynced: true,
+              createdAtMs: timestampToMs(d.createdAt),
+            };
+          })
+          .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+        setCloudCustomTracks(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'customTracks');
+      }
+    );
+
+    return () => {
+      unsubSettings();
+      unsubPoll();
+      unsubSamples();
+      unsubNotes();
+      unsubTracks();
+    };
+  }, [authReady]);
+
+  // Admin-only Firestore sync (orders inbox & private webhook)
+  useEffect(() => {
+    if (!authReady || !isOwnerUnlocked) {
+      setCloudOrdersInbox([]);
+      return;
+    }
+
+    const ordersQuery = query(collection(db, 'orders'), limit(100));
+    const unsubOrders = onSnapshot(
+      ordersQuery,
+      (snap) => {
+        const list: OrderTicket[] = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              ticketId: String(d.ticketId || '#NG-0000'),
+              date: String(d.date || ''),
+              client: String(d.client || ''),
+              contact: String(d.contact || ''),
+              serviceName: String(d.serviceName || ''),
+              qty: Number(d.qty) || 1,
+              vibe: String(d.vibe || ''),
+              aspect: String(d.aspect || '9:16'),
+              codes: Array.isArray(d.codes)
+                ? d.codes.filter((c): c is string => typeof c === 'string')
+                : [],
+              needPrivacy: Boolean(d.needPrivacy),
+              idea: String(d.idea || ''),
+              priceDisplay: String(d.priceDisplay || ''),
+              status: (d.status || 'pending') as OrderTicket['status'],
+              createdAtMs: timestampToMs(d.createdAt),
+            };
+          })
+          .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+        setCloudOrdersInbox(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'orders');
+      }
+    );
+
+    void getDoc(doc(db, 'settings', 'private'))
+      .then((snap) => {
+        if (!snap.exists()) return;
+        const webhook = String(snap.data().discordWebhook || '');
+        setSettings((prev) => ({ ...prev, discordWebhook: webhook }));
+        setSettingsDraft((prev) => ({ ...prev, discordWebhook: webhook }));
+      })
+      .catch((error) => {
+        handleFirestoreError(error, OperationType.GET, 'settings/private');
+      });
+
+    return () => {
+      unsubOrders();
+    };
+  }, [authReady, isOwnerUnlocked]);
 
   // Hydrate custom music blobs from IndexedDB and revoke on unmount
   useEffect(() => {
@@ -601,27 +978,65 @@ export default function App() {
       hasIdbBlob = true;
     }
 
+    const cleanLink = sanitizeExternalUrl(newTrackLink, 1500);
+    if (!pendingTrackFile && !cleanLink) {
+      triggerToast('⚠️ Link nhạc ngoài phải bắt đầu bằng http:// hoặc https://!');
+      return;
+    }
+
     const newRecord: CustomTrackRecord = {
       id,
       name,
       hasIdbBlob,
-      externalUrl: pendingTrackFile ? '' : newTrackLink.trim(),
+      externalUrl: pendingTrackFile ? '' : cleanLink,
+      isCloudSynced: false,
     };
 
-    setCustomTracks((prev) => [newRecord, ...prev]);
+    if (!pendingTrackFile && isOwnerUnlocked) {
+      const payload = buildCustomTrackFirestoreFields(newRecord);
+      if (payload) {
+        try {
+          await setDoc(doc(db, 'customTracks', id), {
+            ...payload,
+            createdAt: serverTimestamp(),
+          });
+          newRecord.isCloudSynced = true;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, `customTracks/${id}`);
+        }
+      }
+    } else {
+      setLocalCustomTracks((prev) => [newRecord, ...prev]);
+    }
+
     setNewTrackTitle('');
     setNewTrackLink('');
     setPendingTrackFile(null);
     setPendingTrackFileName('');
     setTrackIndex(0);
-    triggerToast(`🎵 Đã tách & lưu nhạc "${name}" vào Góc nhạc!`);
+    triggerToast(
+      newRecord.isCloudSynced
+        ? `☁️ Đã lưu & đồng bộ bài "${name}" lên Góc nhạc!`
+        : `🎵 Đã tách & lưu nhạc "${name}" vào Góc nhạc trên máy này!`
+    );
   };
 
   const handleDeleteCustomTrack = async (track: CustomTrackRecord) => {
     if (track.hasIdbBlob) {
       await deleteMediaBlob(`music_${track.id}`);
     }
-    setCustomTracks((prev) => prev.filter((x) => x.id !== track.id));
+    if (track.isCloudSynced && isOwnerUnlocked) {
+      try {
+        await deleteDoc(doc(db, 'customTracks', track.id));
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.DELETE,
+          `customTracks/${track.id}`
+        );
+      }
+    }
+    setLocalCustomTracks((prev) => prev.filter((x) => x.id !== track.id));
     setTrackIndex(0);
     stopMusic();
     triggerToast(`🗑️ Đã xoá bài "${track.name}"`);
@@ -641,12 +1056,13 @@ export default function App() {
     rightPercent,
   } = calculatePollPercentages(skillPoll.leftVotes, skillPoll.rightVotes);
 
-  const handleDirectSingleVote = (side: 'left' | 'right') => {
+  const handleDirectSingleVote = async (side: 'left' | 'right') => {
     if (userVotedChoice || voteLockRef.current) {
       triggerToast('⚔️ Mỗi người chỉ được bình chọn duy nhất 1 lần!');
       return;
     }
     voteLockRef.current = true;
+    setVotedPollsMap((prev) => ({ ...prev, [skillPoll.pollId]: side }));
     setSkillPoll((prev) => ({
       ...prev,
       leftVotes:
@@ -654,7 +1070,18 @@ export default function App() {
       rightVotes:
         side === 'right' ? (Number(prev.rightVotes) || 0) + 1 : prev.rightVotes,
     }));
-    setVotedPollsMap((prev) => ({ ...prev, [skillPoll.pollId]: side }));
+
+    if (hasCloudPoll) {
+      try {
+        await updateDoc(doc(db, 'polls', 'active'), {
+          [side === 'left' ? 'leftVotes' : 'rightVotes']: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, 'polls/active');
+      }
+    }
+
     setTimeout(() => {
       voteLockRef.current = false;
     }, 400);
@@ -671,14 +1098,28 @@ export default function App() {
     [isOwnerUnlocked, vipUnlockedMap]
   );
 
-  const handleToggleSingleLike = (
+  const handleToggleSingleLike = async (
     sampleId: string,
     e?: React.MouseEvent
   ) => {
     if (e) e.stopPropagation();
     const already = Boolean(likedMap[sampleId]);
+    const target = samples.find((s) => s.id === sampleId);
     setLikedMap((prev) => ({ ...prev, [sampleId]: !already }));
-    setSamples((prev) =>
+
+    if (target?.isCloudSynced) {
+      try {
+        await updateDoc(doc(db, 'samples', sampleId), {
+          likes: increment(already ? -1 : 1),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `samples/${sampleId}`);
+      }
+      return;
+    }
+
+    setLocalSamples((prev) =>
       prev.map((s) =>
         s.id === sampleId
           ? {
@@ -833,24 +1274,49 @@ export default function App() {
   const handleSendFlyingTalisman = async () => {
     if (!mintedTicket) return;
     setSendingTalisman(true);
-    setOrdersInbox((prev) => {
-      if (prev.some((x) => x.ticketId === mintedTicket.ticketId)) return prev;
-      return [mintedTicket, ...prev];
+    const orderDocId = sanitizeFirestoreId(
+      `ord_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      'ord'
+    );
+    const ticketWithId: OrderTicket = {
+      ...mintedTicket,
+      id: orderDocId,
+      status: 'pending',
+    };
+
+    try {
+      const payload = buildOrderFirestoreFields(ticketWithId, orderDocId);
+      await setDoc(doc(db, 'orders', orderDocId), {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      setSendingTalisman(false);
+      handleFirestoreError(error, OperationType.CREATE, `orders/${orderDocId}`);
+    }
+
+    setLocalOrdersInbox((prev) => {
+      if (prev.some((x) => x.ticketId === ticketWithId.ticketId)) return prev;
+      return [ticketWithId, ...prev];
     });
 
-    if (settings.discordWebhook && settings.discordWebhook.startsWith('http')) {
+    if (
+      isOwnerUnlocked &&
+      settings.discordWebhook &&
+      settings.discordWebhook.startsWith('http')
+    ) {
       try {
         await fetch(settings.discordWebhook, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            content: `🏮 **ĐƠN THĨNH MẪU MỚI ${mintedTicket.ticketId}**\n• **Tên / @username:** ${mintedTicket.client}\n• **Tik / FB / Dis:** ${mintedTicket.contact}\n• **Hạng mục:** ${mintedTicket.serviceName} (x${mintedTicket.qty})\n• **Hình thức:** ${mintedTicket.vibe} • Khung ${mintedTicket.aspect}\n• **Mẫu chọn:** ${
-              mintedTicket.codes.join(', ') || 'Không có'
-            }\n• **Tạm tính:** ~${mintedTicket.priceDisplay}\n• **Yêu cầu:** ${mintedTicket.idea}`,
+            content: `🏮 **ĐƠN THĨNH MẪU MỚI ${ticketWithId.ticketId}**\n• **Tên / @username:** ${ticketWithId.client}\n• **Tik / FB / Dis:** ${ticketWithId.contact}\n• **Hạng mục:** ${ticketWithId.serviceName} (x${ticketWithId.qty})\n• **Hình thức:** ${ticketWithId.vibe} • Khung ${ticketWithId.aspect}\n• **Mẫu chọn:** ${
+              ticketWithId.codes.join(', ') || 'Không có'
+            }\n• **Tạm tính:** ~${ticketWithId.priceDisplay}\n• **Yêu cầu:** ${ticketWithId.idea}`,
           }),
         });
       } catch {
-        // Bỏ qua lỗi mạng
+        // Bỏ qua lỗi mạng Discord
       }
     }
 
@@ -859,20 +1325,32 @@ export default function App() {
     triggerToast('🚀 Đã phóng Truyền Âm Phù gửi đơn tới Động Phủ Chủ Các!');
   };
 
-  const handleAddGuestNote = (e: React.FormEvent) => {
+  const handleAddGuestNote = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanText = noteContent.trim();
     if (!cleanText) {
       triggerToast('⚠️ Hãy viết đôi lời nhắn trước khi ghim lưu bút nhé!');
       return;
     }
+    const noteId = sanitizeFirestoreId(
+      `gn_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      'gn'
+    );
     const newEntry: GuestNote = {
-      id: `gn_${Date.now()}`,
+      id: noteId,
       author: noteAuthor.trim() || 'Khách ẩn danh',
       text: cleanText,
       time: new Date().toLocaleDateString('vi-VN'),
     };
-    setGuestNotes((prev) => [newEntry, ...prev]);
+    try {
+      const payload = buildGuestNoteFirestoreFields(newEntry);
+      await setDoc(doc(db, 'guestNotes', noteId), {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `guestNotes/${noteId}`);
+    }
     setNoteAuthor('');
     setNoteContent('');
     triggerToast('💌 Đã ghim lời nhắn lên Tường Lưu Bút!');
@@ -889,14 +1367,23 @@ export default function App() {
   };
 
   /* -------------------- QUẢN TRỊ ĐỘNG PHỦ CHỦ CÁC -------------------- */
+  const syncAdminDraftsFromCurrent = useCallback(() => {
+    setSettingsDraft(settings);
+    setPollTitleDraft(skillPoll.title);
+    setPollLeftNameDraft(skillPoll.leftName);
+    setPollRightNameDraft(skillPoll.rightName);
+    setPollLeftVideoUrlDraft(skillPoll.leftVideoUrl || '');
+    setPollRightVideoUrlDraft(skillPoll.rightVideoUrl || '');
+  }, [settings, skillPoll]);
+
   const openOwnerGate = () => {
+    setAuthError('');
     if (isOwnerUnlocked) {
-      setSettingsDraft(settings);
+      syncAdminDraftsFromCurrent();
       setShowAdminModal(true);
       return;
     }
-    setPinGateInput('');
-    setShowPinGate(true);
+    setShowOwnerGate(true);
   };
 
   const handleSecretEmblemTap = () => {
@@ -909,33 +1396,59 @@ export default function App() {
     }
   };
 
-  const handleVerifyOrCreateOwnerPin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = pinGateInput.trim();
-    if (clean.length < 3) {
-      triggerToast('⚠️ Mật lệnh cần tối thiểu 3 ký tự!');
-      return;
+  const handleGoogleSignInOwner = async () => {
+    setAuthError('');
+    setAuthSigningIn(true);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const user = result.user;
+      let allowed = isOwnerAdminUser(user);
+      if (!allowed && user.emailVerified) {
+        try {
+          const snap = await getDoc(doc(db, 'admins', user.uid));
+          allowed = snap.exists();
+          setIsExtraDbAdmin(allowed);
+        } catch {
+          allowed = false;
+        }
+      }
+      if (allowed) {
+        setShowOwnerGate(false);
+        syncAdminDraftsFromCurrent();
+        setShowAdminModal(true);
+        triggerToast('👑 Đã xác thực Chủ Các — Đồng bộ đám mây đã bật!');
+      } else {
+        setAuthError(
+          `Tài khoản ${user.email || ''} chưa có quyền quản trị Chủ Các.`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('popup-closed-by-user')) {
+        setAuthError('Bạn đã đóng cửa sổ đăng nhập Google.');
+      } else if (msg.includes('popup-blocked')) {
+        setAuthError(
+          'Trình duyệt đang chặn cửa sổ đăng nhập. Vui lòng cho phép popup rồi thử lại.'
+        );
+      } else {
+        setAuthError('Không thể đăng nhập Google lúc này. Vui lòng thử lại.');
+      }
+    } finally {
+      setAuthSigningIn(false);
     }
-    const hashed = hashSecretPin(clean);
-    if (!ownerPinHash) {
-      setOwnerPinHash(hashed);
-      safeSetStorage('vdc_owner_pin_hash_v3', hashed);
-      setIsOwnerUnlocked(true);
-      setShowPinGate(false);
-      setSettingsDraft(settings);
-      setShowAdminModal(true);
-      triggerToast('👑 Đã thiết lập Mật Lệnh Chủ Các & mở Động Phủ!');
-      return;
+  };
+
+  const handleGoogleSignOutOwner = async () => {
+    try {
+      await signOut(auth);
+    } catch {
+      // Bỏ qua
     }
-    if (hashed === ownerPinHash) {
-      setIsOwnerUnlocked(true);
-      setShowPinGate(false);
-      setSettingsDraft(settings);
-      setShowAdminModal(true);
-      triggerToast('👑 Mật lệnh chuẩn xác — Chào mừng Chủ Các!');
-    } else {
-      triggerToast('⚠️ Mật lệnh Chủ Các không chính xác!');
-    }
+    setIsExtraDbAdmin(false);
+    setShowAdminModal(false);
+    setShowOwnerGate(false);
+    setSettings((prev) => ({ ...prev, discordWebhook: '' }));
+    triggerToast('🔒 Đã đăng xuất Chủ Các');
   };
 
   const handlePickSampleVideoFile = async (
@@ -978,6 +1491,7 @@ export default function App() {
     setFormDrvUrl('');
     setFormVipPin('');
     setFormVideoUrl('');
+    setFormQrUrlsText('');
     setPendingVideoFile(null);
     setPendingVideoThumbBlob(null);
     setPendingVideoPreview('');
@@ -999,105 +1513,153 @@ export default function App() {
       return;
     }
 
+    const parsedQrUrls = parseQrUrlsInput(formQrUrlsText);
+
     if (!existing && !pendingVideoFile && !cleanExternalVideoUrl) {
       triggerToast(
-        '⚠️ Hãy chọn tệp video mẫu từ Album hoặc dán link video (.mp4)!'
+        '⚠️ Hãy dán link video (.mp4) hoặc chọn tệp video mẫu từ Album!'
       );
       return;
     }
     if (formMode === 'skill_qr' || formMode === 'idea_qr') {
       const hasOldQr =
-        existing && Array.isArray(existing.qrKeys) && existing.qrKeys.length > 0;
-      if (pendingQrFiles.length === 0 && !hasOldQr) {
+        (existing && Array.isArray(existing.qrKeys) && existing.qrKeys.length > 0) ||
+        (existing && Array.isArray(existing.qrUrls) && existing.qrUrls.length > 0);
+      if (pendingQrFiles.length === 0 && parsedQrUrls.length === 0 && !hasOldQr) {
         triggerToast(
-          '⚠️ Chế độ kèm QR bắt buộc phải tải ít nhất 1 ảnh QR gốc từ máy!'
+          '⚠️ Chế độ kèm QR cần dán link ảnh QR hoặc tải ít nhất 1 ảnh QR từ máy!'
         );
         return;
       }
     }
-    if (formMode === 'long_drv' && !formDrvUrl.trim()) {
-      triggerToast('⚠️ Chế độ ID nhạc dài bắt buộc phải dán link DRV!');
+    if (formMode === 'long_drv' && !isValidExternalVideoUrl(formDrvUrl.trim())) {
+      triggerToast('⚠️ Chế độ ID nhạc dài bắt buộc phải dán link DRV (http/https)!');
       return;
     }
 
-    const id = existing ? existing.id : `sample_${Date.now()}`;
-    const nextNumber = samples.length + 1;
-    const code = existing
-      ? existing.code
-      : `#S${String(nextNumber).padStart(2, '0')}`;
+    setSavingSample(true);
+    try {
+      const id = existing
+        ? existing.id
+        : sanitizeFirestoreId(`sample_${Date.now()}`, 'sample');
+      const nextNumber = samples.length + 1;
+      const code = existing
+        ? existing.code
+        : `#S${String(nextNumber).padStart(2, '0')}`;
 
-    let hasIdbVideo = existing ? Boolean(existing.hasIdbVideo) : false;
-    let hasIdbThumb = existing ? Boolean(existing.hasIdbThumb) : false;
-    let savedExternalVideoUrl = existing?.videoUrl || '';
+      let hasIdbVideo = existing ? Boolean(existing.hasIdbVideo) : false;
+      let hasIdbThumb = existing ? Boolean(existing.hasIdbThumb) : false;
+      let savedExternalVideoUrl = existing?.videoUrl || '';
 
-    if (pendingVideoFile) {
-      await saveMediaBlob(`video_${id}`, pendingVideoFile);
-      hasIdbVideo = true;
-      savedExternalVideoUrl = '';
-      if (pendingVideoThumbBlob) {
-        await saveMediaBlob(`thumb_${id}`, pendingVideoThumbBlob);
-        hasIdbThumb = true;
+      if (pendingVideoFile) {
+        await saveMediaBlob(`video_${id}`, pendingVideoFile);
+        hasIdbVideo = true;
+        savedExternalVideoUrl = '';
+        if (pendingVideoThumbBlob) {
+          await saveMediaBlob(`thumb_${id}`, pendingVideoThumbBlob);
+          hasIdbThumb = true;
+        }
+      } else if (cleanExternalVideoUrl) {
+        if (existing?.hasIdbVideo) {
+          await deleteMediaBlob(`video_${id}`);
+          await deleteMediaBlob(`thumb_${id}`);
+        }
+        hasIdbVideo = false;
+        hasIdbThumb = false;
+        savedExternalVideoUrl = cleanExternalVideoUrl;
       }
-    } else if (cleanExternalVideoUrl) {
-      if (existing?.hasIdbVideo) {
-        await deleteMediaBlob(`video_${id}`);
-        await deleteMediaBlob(`thumb_${id}`);
+
+      let qrKeys = existing?.qrKeys || [];
+      if (pendingQrFiles.length > 0) {
+        qrKeys = [];
+        for (let i = 0; i < pendingQrFiles.length; i++) {
+          const qKey = `qr_${id}_${Date.now()}_${i}`;
+          await saveMediaBlob(qKey, pendingQrFiles[i]);
+          qrKeys.push(qKey);
+        }
       }
-      hasIdbVideo = false;
-      hasIdbThumb = false;
-      savedExternalVideoUrl = cleanExternalVideoUrl;
+
+      const finalQrUrls =
+        formMode === 'skill_qr' || formMode === 'idea_qr'
+          ? parsedQrUrls.length > 0
+            ? parsedQrUrls
+            : existing?.qrUrls || []
+          : [];
+
+      const sampleRecord: SampleItem = {
+        id,
+        code,
+        title: formTitle.trim() || `Mẫu Trưng Bày ${code}`,
+        category: formCategory,
+        aspect: formAspect,
+        duration: pendingVideoFile ? detectedDuration : existing?.duration || 3.0,
+        software: formSoftware.trim() || '60fps',
+        desc: formDesc.trim(),
+        likes: existing ? existing.likes || 0 : 1,
+        isNew: true,
+        isDemo:
+          existing && !pendingVideoFile && !cleanExternalVideoUrl
+            ? Boolean(existing.isDemo)
+            : false,
+        scene: existing?.scene || 'lanterns',
+        hasIdbVideo,
+        hasIdbThumb,
+        videoUrl: savedExternalVideoUrl || undefined,
+        thumbUrl: existing?.thumbUrl,
+        codeType: formMode,
+        qrKeys: formMode === 'skill_qr' || formMode === 'idea_qr' ? qrKeys : [],
+        qrUrls: finalQrUrls,
+        drvUrl: formMode === 'long_drv' ? formDrvUrl.trim() : '',
+        locked: formMode === 'vip_locked',
+        vipPin: formMode === 'vip_locked' ? formVipPin.trim() : '',
+        isCloudSynced: isOwnerUnlocked,
+      };
+
+      if (isOwnerUnlocked) {
+        const fields = buildSampleFirestoreFields(sampleRecord);
+        const docRef = doc(db, 'samples', id);
+        if (existing?.isCloudSynced) {
+          await updateDoc(docRef, {
+            ...fields,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(docRef, {
+            ...fields,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      if (hasIdbVideo || !isOwnerUnlocked) {
+        setLocalSamples((prev) =>
+          prev.some((x) => x.id === id)
+            ? prev.map((x) => (x.id === id ? sampleRecord : x))
+            : [sampleRecord, ...prev]
+        );
+      }
+
+      resetUploadForm();
+      setStudioTab('manage');
+      triggerToast(
+        existing
+          ? `☁️ Đã cập nhật & đồng bộ mẫu ${code}!`
+          : savedExternalVideoUrl
+          ? isShowcaseSample(sampleRecord)
+            ? `☁️ Đã đăng & đồng bộ ${code} cho mọi khách!`
+            : `🎲 Đã đồng bộ ${code} vào Gieo Quẻ Code (ẩn khỏi Trưng Bày)!`
+          : `✨ Đã lưu ${code} (nhớ dán link .mp4 để khách ở máy khác xem được video!)`
+      );
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        existing?.isCloudSynced ? OperationType.UPDATE : OperationType.CREATE,
+        'samples'
+      );
+    } finally {
+      setSavingSample(false);
     }
-
-    let qrKeys = existing?.qrKeys || [];
-    if (pendingQrFiles.length > 0) {
-      qrKeys = [];
-      for (let i = 0; i < pendingQrFiles.length; i++) {
-        const qKey = `qr_${id}_${Date.now()}_${i}`;
-        await saveMediaBlob(qKey, pendingQrFiles[i]);
-        qrKeys.push(qKey);
-      }
-    }
-
-    const sampleRecord: SampleItem = {
-      id,
-      code,
-      title: formTitle.trim() || `Mẫu Trưng Bày ${code}`,
-      category: formCategory,
-      aspect: formAspect,
-      duration: pendingVideoFile ? detectedDuration : existing?.duration || 3.0,
-      software: formSoftware.trim() || '60fps',
-      desc: formDesc.trim(),
-      likes: existing ? existing.likes || 0 : 1,
-      isNew: true,
-      isDemo:
-        existing && !pendingVideoFile && !cleanExternalVideoUrl
-          ? Boolean(existing.isDemo)
-          : false,
-      scene: existing?.scene || 'lanterns',
-      hasIdbVideo,
-      hasIdbThumb,
-      videoUrl: savedExternalVideoUrl || undefined,
-      codeType: formMode,
-      qrKeys: formMode === 'skill_qr' || formMode === 'idea_qr' ? qrKeys : [],
-      drvUrl: formMode === 'long_drv' ? formDrvUrl.trim() : '',
-      locked: formMode === 'vip_locked',
-      vipPin: formMode === 'vip_locked' ? formVipPin.trim() : '',
-    };
-
-    setSamples((prev) =>
-      existing
-        ? prev.map((x) => (x.id === id ? sampleRecord : x))
-        : [sampleRecord, ...prev]
-    );
-    resetUploadForm();
-    setStudioTab('manage');
-    triggerToast(
-      existing
-        ? `✓ Đã cập nhật mẫu ${code}!`
-        : isShowcaseSample(sampleRecord)
-        ? `✨ Đã đăng mẫu mới ${code} lên Tàng Ảnh!`
-        : `🎲 Đã lưu ${code} vào Gieo Quẻ Code (ẩn khỏi Trưng Bày)!`
-    );
   };
 
   const handleStartEditSample = (s: SampleItem) => {
@@ -1118,6 +1680,7 @@ export default function App() {
     setFormDrvUrl(s.drvUrl || '');
     setFormVipPin(s.vipPin || '');
     setFormVideoUrl(s.videoUrl || '');
+    setFormQrUrlsText(Array.isArray(s.qrUrls) ? s.qrUrls.join('\n') : '');
     setPendingVideoFile(null);
     setPendingVideoThumbBlob(null);
     setPendingVideoPreview('');
@@ -1132,12 +1695,33 @@ export default function App() {
     if (Array.isArray(sample.qrKeys)) {
       for (const k of sample.qrKeys) await deleteMediaBlob(k);
     }
-    setSamples((prev) => prev.filter((x) => x.id !== sample.id));
+    if (sample.isCloudSynced && isOwnerUnlocked) {
+      try {
+        await deleteDoc(doc(db, 'samples', sample.id));
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.DELETE,
+          `samples/${sample.id}`
+        );
+      }
+    }
+    setLocalSamples((prev) => prev.filter((x) => x.id !== sample.id));
     triggerToast(`🗑️ Đã xoá mẫu ${sample.code}`);
   };
 
-  const handlePurgeDemos = () => {
-    setSamples((prev) => prev.filter((x) => !x.isDemo));
+  const handlePurgeDemos = async () => {
+    const cloudDemos = samples.filter((x) => x.isDemo && x.isCloudSynced);
+    if (isOwnerUnlocked && cloudDemos.length > 0) {
+      try {
+        await Promise.all(
+          cloudDemos.map((d) => deleteDoc(doc(db, 'samples', d.id)))
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, 'samples');
+      }
+    }
+    setLocalSamples((prev) => prev.filter((x) => !x.isDemo));
     triggerToast('🧹 Đã dọn sạch toàn bộ mẫu Demo ban đầu!');
   };
 
@@ -1153,23 +1737,36 @@ export default function App() {
       setPendingLeftPollBlob(file);
       setPendingLeftPollThumbBlob(info.thumbnailBlob);
       setLeftPollPreviewUrl(info.url);
+      setPollLeftVideoUrlDraft('');
       setLeftPollMeta({ aspect: info.aspect, duration: info.duration });
     } else {
       safeRevokeObjectUrl(rightPollPreviewUrl);
       setPendingRightPollBlob(file);
       setPendingRightPollThumbBlob(info.thumbnailBlob);
       setRightPollPreviewUrl(info.url);
+      setPollRightVideoUrlDraft('');
       setRightPollMeta({ aspect: info.aspect, duration: info.duration });
     }
   };
 
   const handleSavePollConfig = async (startNewRound = false) => {
+    const cleanLeftUrl = pollLeftVideoUrlDraft.trim();
+    const cleanRightUrl = pollRightVideoUrlDraft.trim();
+    if (cleanLeftUrl && !isValidExternalVideoUrl(cleanLeftUrl)) {
+      triggerToast('⚠️ Link video Skill 1 phải là http:// hoặc https:// hợp lệ!');
+      return;
+    }
+    if (cleanRightUrl && !isValidExternalVideoUrl(cleanRightUrl)) {
+      triggerToast('⚠️ Link video Skill 2 phải là http:// hoặc https:// hợp lệ!');
+      return;
+    }
+
     const targetPollId = startNewRound ? `poll_${Date.now()}` : skillPoll.pollId;
 
-    let leftHasCustom = skillPoll.leftHasCustomVideo;
-    let rightHasCustom = skillPoll.rightHasCustomVideo;
-    let leftHasThumb = Boolean(skillPoll.leftHasCustomThumb);
-    let rightHasThumb = Boolean(skillPoll.rightHasCustomThumb);
+    let leftHasCustom = cleanLeftUrl ? false : skillPoll.leftHasCustomVideo;
+    let rightHasCustom = cleanRightUrl ? false : skillPoll.rightHasCustomVideo;
+    let leftHasThumb = cleanLeftUrl ? false : Boolean(skillPoll.leftHasCustomThumb);
+    let rightHasThumb = cleanRightUrl ? false : Boolean(skillPoll.rightHasCustomThumb);
 
     if (pendingLeftPollBlob) {
       await saveMediaBlob(`poll_left_${targetPollId}`, pendingLeftPollBlob);
@@ -1181,7 +1778,7 @@ export default function App() {
         );
         leftHasThumb = true;
       }
-    } else if (startNewRound && skillPoll.leftHasCustomVideo) {
+    } else if (!cleanLeftUrl && startNewRound && skillPoll.leftHasCustomVideo) {
       const oldLeft = await loadMediaBlob(`poll_left_${skillPoll.pollId}`);
       if (oldLeft) {
         await saveMediaBlob(`poll_left_${targetPollId}`, oldLeft);
@@ -1205,7 +1802,7 @@ export default function App() {
         );
         rightHasThumb = true;
       }
-    } else if (startNewRound && skillPoll.rightHasCustomVideo) {
+    } else if (!cleanRightUrl && startNewRound && skillPoll.rightHasCustomVideo) {
       const oldRight = await loadMediaBlob(`poll_right_${skillPoll.pollId}`);
       if (oldRight) {
         await saveMediaBlob(`poll_right_${targetPollId}`, oldRight);
@@ -1219,8 +1816,8 @@ export default function App() {
       }
     }
 
-    setSkillPoll((prev) => ({
-      ...prev,
+    const nextPoll: SkillPoll = {
+      ...skillPoll,
       pollId: targetPollId,
       title: pollTitleDraft.trim() || 'Đài Tỷ Thí Skill',
       subtitle:
@@ -1228,18 +1825,32 @@ export default function App() {
         'Chạm trực tiếp vào video bạn thích (mỗi người duy nhất 1 phiếu)',
       leftName: pollLeftNameDraft.trim() || 'Skill A',
       rightName: pollRightNameDraft.trim() || 'Skill B',
-      leftVotes: startNewRound ? 0 : prev.leftVotes,
-      rightVotes: startNewRound ? 0 : prev.rightVotes,
+      leftVotes: startNewRound ? 0 : skillPoll.leftVotes,
+      rightVotes: startNewRound ? 0 : skillPoll.rightVotes,
       leftHasCustomVideo: leftHasCustom,
       rightHasCustomVideo: rightHasCustom,
       leftHasCustomThumb: leftHasThumb,
       rightHasCustomThumb: rightHasThumb,
+      leftVideoUrl: cleanLeftUrl,
+      rightVideoUrl: cleanRightUrl,
       leftAspect: leftPollMeta.aspect,
       rightAspect: rightPollMeta.aspect,
       leftDuration: leftPollMeta.duration,
       rightDuration: rightPollMeta.duration,
-    }));
+    };
 
+    if (isOwnerUnlocked) {
+      try {
+        await setDoc(doc(db, 'polls', 'active'), {
+          ...buildPollFirestoreFields(nextPoll),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'polls/active');
+      }
+    }
+
+    setSkillPoll(nextPoll);
     safeRevokeObjectUrl(leftPollPreviewUrl);
     safeRevokeObjectUrl(rightPollPreviewUrl);
     setLeftPollPreviewUrl('');
@@ -1250,21 +1861,68 @@ export default function App() {
     setPendingRightPollThumbBlob(null);
     triggerToast(
       startNewRound
-        ? '⚔️ Đã mở kỳ Bình Chọn Skill mới với video từ Album!'
-        : '✓ Đã lưu cập nhật Đài Bình Chọn Skill!'
+        ? '⚔️ Đã mở & đồng bộ kỳ Bình Chọn Skill mới!'
+        : '☁️ Đã lưu & đồng bộ Đài Bình Chọn Skill!'
     );
   };
 
-  const handleSaveSystemSettings = (e: React.FormEvent) => {
+  const handleSaveSystemSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSettings(settingsDraft);
-    if (newOwnerPinDraft.trim().length >= 3) {
-      const newHash = hashSecretPin(newOwnerPinDraft.trim());
-      setOwnerPinHash(newHash);
-      safeSetStorage('vdc_owner_pin_hash_v3', newHash);
-      setNewOwnerPinDraft('');
+    const cleanWebhook = settingsDraft.discordWebhook.trim();
+    if (cleanWebhook && !isValidExternalVideoUrl(cleanWebhook)) {
+      triggerToast('⚠️ Discord Webhook phải là địa chỉ https:// hợp lệ!');
+      return;
     }
-    triggerToast('✓ Đã lưu toàn bộ tuỳ chỉnh Động Phủ!');
+
+    if (isOwnerUnlocked) {
+      try {
+        await setDoc(doc(db, 'settings', 'pavilion'), {
+          ...buildPavilionSettingsFields(settingsDraft, hideDefaultTracks),
+          updatedAt: serverTimestamp(),
+        });
+        await setDoc(doc(db, 'settings', 'private'), {
+          ...buildPrivateSettingsFields(cleanWebhook),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'settings/pavilion');
+      }
+    }
+    setSettings(settingsDraft);
+    triggerToast('☁️ Đã lưu & đồng bộ toàn bộ tuỳ chỉnh Động Phủ!');
+  };
+
+  const handleToggleHideDefaultTracks = async (checked: boolean) => {
+    setHideDefaultTracks(checked);
+    setTrackIndex(0);
+    if (isOwnerUnlocked) {
+      try {
+        await setDoc(doc(db, 'settings', 'pavilion'), {
+          ...buildPavilionSettingsFields(settings, checked),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'settings/pavilion');
+      }
+    }
+  };
+
+  const handleDeleteOrder = async (order: OrderTicket) => {
+    if (order.id && isOwnerUnlocked) {
+      try {
+        await deleteDoc(doc(db, 'orders', order.id));
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.DELETE,
+          `orders/${order.id}`
+        );
+      }
+    }
+    setLocalOrdersInbox((prev) =>
+      prev.filter((x) => x.ticketId !== order.ticketId)
+    );
+    triggerToast(`🗑️ Đã xoá đơn ${order.ticketId}`);
   };
 
   const filteredSamples = useMemo(
@@ -1411,7 +2069,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setSettingsDraft(settings);
+                      syncAdminDraftsFromCurrent();
                       setShowAdminModal(true);
                     }}
                     className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-amber-500/20 border border-[#e6be70] text-[#fde68a] cursor-pointer"
@@ -1658,13 +2316,14 @@ export default function App() {
                           scene: skillPoll.leftScene || 'lanterns',
                           duration: skillPoll.leftDuration || 2.8,
                         }}
+                        videoUrl={skillPoll.leftVideoUrl || ''}
                         idbVideoKey={
-                          skillPoll.leftHasCustomVideo
+                          !skillPoll.leftVideoUrl && skillPoll.leftHasCustomVideo
                             ? `poll_left_${skillPoll.pollId}`
                             : ''
                         }
                         idbThumbKey={
-                          skillPoll.leftHasCustomThumb
+                          !skillPoll.leftVideoUrl && skillPoll.leftHasCustomThumb
                             ? `poll_thumb_left_${skillPoll.pollId}`
                             : ''
                         }
@@ -1701,13 +2360,14 @@ export default function App() {
                           scene: skillPoll.rightScene || 'moonlake',
                           duration: skillPoll.rightDuration || 3.2,
                         }}
+                        videoUrl={skillPoll.rightVideoUrl || ''}
                         idbVideoKey={
-                          skillPoll.rightHasCustomVideo
+                          !skillPoll.rightVideoUrl && skillPoll.rightHasCustomVideo
                             ? `poll_right_${skillPoll.pollId}`
                             : ''
                         }
                         idbThumbKey={
-                          skillPoll.rightHasCustomThumb
+                          !skillPoll.rightVideoUrl && skillPoll.rightHasCustomThumb
                             ? `poll_thumb_right_${skillPoll.pollId}`
                             : ''
                         }
@@ -2110,20 +2770,17 @@ export default function App() {
           <AdminModals
             theme={theme}
             settings={settings}
-            showPinGate={showPinGate}
-            setShowPinGate={setShowPinGate}
-            ownerPinHash={ownerPinHash}
-            pinGateInput={pinGateInput}
-            setPinGateInput={setPinGateInput}
-            onVerifyOrCreateOwnerPin={handleVerifyOrCreateOwnerPin}
+            showOwnerGate={showOwnerGate}
+            setShowOwnerGate={setShowOwnerGate}
+            authUserEmail={authUser?.email || null}
+            authSigningIn={authSigningIn}
+            authError={authError}
+            onGoogleSignInOwner={handleGoogleSignInOwner}
+            onGoogleSignOutOwner={handleGoogleSignOutOwner}
             showAdminModal={showAdminModal}
             setShowAdminModal={setShowAdminModal}
             isOwnerUnlocked={isOwnerUnlocked}
-            onLockOwnerStudio={() => {
-              setIsOwnerUnlocked(false);
-              setShowAdminModal(false);
-              triggerToast('🔒 Đã khoá Động Phủ Chủ Các');
-            }}
+            onLockOwnerStudio={handleGoogleSignOutOwner}
             studioTab={studioTab}
             setStudioTab={setStudioTab}
             editingId={editingId}
@@ -2141,8 +2798,11 @@ export default function App() {
             setFormVipPin={setFormVipPin}
             formVideoUrl={formVideoUrl}
             setFormVideoUrl={handleChangeFormVideoUrl}
+            formQrUrlsText={formQrUrlsText}
+            setFormQrUrlsText={setFormQrUrlsText}
             pendingVideoPreview={pendingVideoPreview}
             detectedDuration={detectedDuration}
+            savingSample={savingSample}
             onPickSampleVideoFile={handlePickSampleVideoFile}
             onPickQrFiles={setPendingQrFiles}
             onResetUploadForm={resetUploadForm}
@@ -2157,9 +2817,16 @@ export default function App() {
             setPollLeftNameDraft={setPollLeftNameDraft}
             pollRightNameDraft={pollRightNameDraft}
             setPollRightNameDraft={setPollRightNameDraft}
+            pollLeftVideoUrlDraft={pollLeftVideoUrlDraft}
+            setPollLeftVideoUrlDraft={setPollLeftVideoUrlDraft}
+            pollRightVideoUrlDraft={pollRightVideoUrlDraft}
+            setPollRightVideoUrlDraft={setPollRightVideoUrlDraft}
             leftPollPreviewUrl={leftPollPreviewUrl}
             rightPollPreviewUrl={rightPollPreviewUrl}
-            pollVideoUrls={{ left: '', right: '' }}
+            pollVideoUrls={{
+              left: skillPoll.leftVideoUrl || '',
+              right: skillPoll.rightVideoUrl || '',
+            }}
             onPickPollAlbumVideo={handlePickPollAlbumVideo}
             onSavePollConfig={handleSavePollConfig}
             pendingTrackFileName={pendingTrackFileName}
@@ -2170,8 +2837,7 @@ export default function App() {
             extractingAudio={extractingAudio}
             hideDefaultTracks={hideDefaultTracks}
             setHideDefaultTracks={(checked) => {
-              setHideDefaultTracks(checked);
-              setTrackIndex(0);
+              void handleToggleHideDefaultTracks(checked);
             }}
             customTracks={customTracks}
             onPickCustomMusicFile={handlePickCustomMusicFile}
@@ -2182,15 +2848,11 @@ export default function App() {
             }}
             onDeleteCustomTrack={handleDeleteCustomTrack}
             ordersInbox={ordersInbox}
-            onDeleteOrder={(ticketId) =>
-              setOrdersInbox((prev) =>
-                prev.filter((x) => x.ticketId !== ticketId)
-              )
-            }
+            onDeleteOrder={(ord) => {
+              void handleDeleteOrder(ord);
+            }}
             settingsDraft={settingsDraft}
             setSettingsDraft={setSettingsDraft}
-            newOwnerPinDraft={newOwnerPinDraft}
-            setNewOwnerPinDraft={setNewOwnerPinDraft}
             onSaveSystemSettings={handleSaveSystemSettings}
           />
 

@@ -16,13 +16,14 @@ export interface AdminModalsProps {
   theme: ThemeConfig;
   settings: PavilionSettings;
 
-  // PIN Gate
-  showPinGate: boolean;
-  setShowPinGate: (v: boolean) => void;
-  ownerPinHash: string;
-  pinGateInput: string;
-  setPinGateInput: (v: string) => void;
-  onVerifyOrCreateOwnerPin: (e: React.FormEvent) => void;
+  // Owner Google Auth Gate
+  showOwnerGate: boolean;
+  setShowOwnerGate: (v: boolean) => void;
+  authUserEmail: string | null;
+  authSigningIn: boolean;
+  authError: string;
+  onGoogleSignInOwner: () => void;
+  onGoogleSignOutOwner: () => void;
 
   // Admin Studio
   showAdminModal: boolean;
@@ -48,8 +49,11 @@ export interface AdminModalsProps {
   setFormVipPin: (v: string) => void;
   formVideoUrl: string;
   setFormVideoUrl: (v: string) => void;
+  formQrUrlsText: string;
+  setFormQrUrlsText: (v: string) => void;
   pendingVideoPreview: string;
   detectedDuration: number;
+  savingSample: boolean;
   onPickSampleVideoFile: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onPickQrFiles: (files: File[]) => void;
   onResetUploadForm: () => void;
@@ -68,6 +72,10 @@ export interface AdminModalsProps {
   setPollLeftNameDraft: (v: string) => void;
   pollRightNameDraft: string;
   setPollRightNameDraft: (v: string) => void;
+  pollLeftVideoUrlDraft: string;
+  setPollLeftVideoUrlDraft: (v: string) => void;
+  pollRightVideoUrlDraft: string;
+  setPollRightVideoUrlDraft: (v: string) => void;
   leftPollPreviewUrl: string;
   rightPollPreviewUrl: string;
   pollVideoUrls: { left: string; right: string };
@@ -94,25 +102,24 @@ export interface AdminModalsProps {
 
   // Orders inbox
   ordersInbox: OrderTicket[];
-  onDeleteOrder: (ticketId: string) => void;
+  onDeleteOrder: (order: OrderTicket) => void;
 
   // Settings
   settingsDraft: PavilionSettings;
   setSettingsDraft: React.Dispatch<React.SetStateAction<PavilionSettings>>;
-  newOwnerPinDraft: string;
-  setNewOwnerPinDraft: (v: string) => void;
   onSaveSystemSettings: (e: React.FormEvent) => void;
 }
 
 export function AdminModals({
   theme,
   settings,
-  showPinGate,
-  setShowPinGate,
-  ownerPinHash,
-  pinGateInput,
-  setPinGateInput,
-  onVerifyOrCreateOwnerPin,
+  showOwnerGate,
+  setShowOwnerGate,
+  authUserEmail,
+  authSigningIn,
+  authError,
+  onGoogleSignInOwner,
+  onGoogleSignOutOwner,
   showAdminModal,
   setShowAdminModal,
   isOwnerUnlocked,
@@ -134,8 +141,11 @@ export function AdminModals({
   setFormVipPin,
   formVideoUrl,
   setFormVideoUrl,
+  formQrUrlsText,
+  setFormQrUrlsText,
   pendingVideoPreview,
   detectedDuration,
+  savingSample,
   onPickSampleVideoFile,
   onPickQrFiles,
   onResetUploadForm,
@@ -150,6 +160,10 @@ export function AdminModals({
   setPollLeftNameDraft,
   pollRightNameDraft,
   setPollRightNameDraft,
+  pollLeftVideoUrlDraft,
+  setPollLeftVideoUrlDraft,
+  pollRightVideoUrlDraft,
+  setPollRightVideoUrlDraft,
   leftPollPreviewUrl,
   rightPollPreviewUrl,
   pollVideoUrls,
@@ -172,63 +186,77 @@ export function AdminModals({
   onDeleteOrder,
   settingsDraft,
   setSettingsDraft,
-  newOwnerPinDraft,
-  setNewOwnerPinDraft,
   onSaveSystemSettings,
 }: AdminModalsProps) {
   return (
     <>
-      {/* MODAL 7: CỔNG MẬT LỆNH CHỦ CÁC */}
-      {showPinGate && (
+      {/* MODAL 7: CỔNG XÁC THỰC CHỦ CÁC (GOOGLE CLOUD AUTH) */}
+      {showOwnerGate && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={
-            ownerPinHash ? 'Xác Thực Chủ Các' : 'Thiết Lập Mật Lệnh Chủ Các'
-          }
+          aria-label="Xác Thực Chủ Các"
           className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <form
-            onSubmit={onVerifyOrCreateOwnerPin}
+          <div
             className={`rounded-3xl p-5 w-full max-w-xs border text-center space-y-3.5 ${theme.cardBg}`}
           >
             <div className="text-3xl">👑</div>
             <h3 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
-              {ownerPinHash ? 'Xác Thực Chủ Các' : 'Thiết Lập Mật Lệnh Chủ Các'}
+              Xác Thực Chủ Các
             </h3>
-            <p className="text-xs text-slate-300">
-              {ownerPinHash
-                ? 'Nhập mật lệnh riêng của bạn để vào Động Phủ Chủ Các - Quản Trị:'
-                : 'Lần đầu mở Động Phủ: Hãy tự đặt Mật Lệnh Bí Mật để chỉ mình bạn có quyền quản trị!'}
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Đăng nhập bằng tài khoản Google Chủ Các để đăng mẫu, chỉnh sửa cài
+              đặt và đồng bộ trực tiếp lên đám mây cho tất cả khách truy cập.
             </p>
-            <input
-              type="password"
-              aria-label="Mật lệnh Chủ Các"
-              value={pinGateInput}
-              onChange={(e) => setPinGateInput(e.target.value)}
-              placeholder={
-                ownerPinHash
-                  ? 'Nhập mật lệnh...'
-                  : 'Tạo mật lệnh mới (VD: 2026)...'
-              }
-              className={`w-full rounded-full px-4 py-2.5 text-xs text-center text-white outline-none border ${theme.subCardBg}`}
-            />
+
+            {authUserEmail && !isOwnerUnlocked && (
+              <div className="rounded-2xl p-2.5 bg-amber-950/60 border border-amber-400/40 text-[11px] text-amber-200 space-y-1">
+                <p>
+                  Đang đăng nhập: <strong>{authUserEmail}</strong>
+                </p>
+                <p>Tài khoản này chưa có quyền Chủ Các.</p>
+              </div>
+            )}
+
+            {authError && (
+              <p role="alert" className="text-[11px] text-rose-300">
+                {authError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              disabled={authSigningIn}
+              onClick={onGoogleSignInOwner}
+              className={`w-full py-2.5 rounded-full text-xs font-bold cursor-pointer ${theme.primaryBtn}`}
+            >
+              {authSigningIn
+                ? 'Đang xác thực Google...'
+                : authUserEmail && !isOwnerUnlocked
+                ? '👑 Đổi tài khoản Google Chủ Các'
+                : '👑 Đăng nhập Google Chủ Các'}
+            </button>
+
             <div className="flex gap-2">
+              {authUserEmail && (
+                <button
+                  type="button"
+                  onClick={onGoogleSignOutOwner}
+                  className="flex-1 py-2 rounded-full bg-white/10 text-xs text-rose-200 cursor-pointer"
+                >
+                  Đăng xuất
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setShowPinGate(false)}
+                onClick={() => setShowOwnerGate(false)}
                 className="flex-1 py-2 rounded-full bg-white/10 text-xs text-slate-300 cursor-pointer"
               >
-                Huỷ
-              </button>
-              <button
-                type="submit"
-                className={`flex-1 py-2 rounded-full text-xs font-bold cursor-pointer ${theme.primaryBtn}`}
-              >
-                {ownerPinHash ? 'Mở Động Phủ' : 'Lưu & Mở'}
+                Đóng
               </button>
             </div>
-          </form>
+          </div>
         </div>
       )}
 
@@ -246,7 +274,7 @@ export function AdminModals({
             <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
               <div>
                 <span className="text-[10px] uppercase tracking-widest text-emerald-300">
-                  👑 Quyền Chủ Kênh Độc Quyền
+                  👑 Quyền Chủ Kênh • Đồng Bộ Đám Mây
                 </span>
                 <h2 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
                   Động Phủ Chủ Các - Quản Trị
@@ -258,7 +286,7 @@ export function AdminModals({
                   onClick={onLockOwnerStudio}
                   className="px-3 py-1.5 rounded-full bg-white/10 text-[11px] text-slate-300 cursor-pointer"
                 >
-                  Khoá lại
+                  Đăng xuất
                 </button>
                 <button
                   type="button"
@@ -306,28 +334,12 @@ export function AdminModals({
                 onSubmit={onPublishOrUpdateSample}
                 className="space-y-3 text-xs"
               >
-                <label className="block rounded-2xl border-2 border-dashed border-[#e6be70]/50 bg-black/30 p-4 text-center cursor-pointer hover:bg-black/45 transition">
-                  <Upload className="w-5 h-5 mx-auto text-[#e6be70] mb-1" />
-                  <span className="font-semibold text-[#fff7e8] block">
-                    Chọn video mẫu (1~5s) từ Album thiết bị
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    Lưu dạng Blob IndexedDB + tự chụp ảnh bìa nhẹ cho Safari
-                  </span>
-                  <input
-                    type="file"
-                    accept="video/*"
-                    onChange={onPickSampleVideoFile}
-                    className="hidden"
-                  />
-                </label>
-
                 <div>
                   <label
                     htmlFor="admin-sample-video-url"
-                    className="block text-slate-300 mb-1"
+                    className="block text-[#fde68a] font-semibold mb-1"
                   >
-                    Hoặc dán link video (.mp4) bên ngoài (nhẹ máy):
+                    Dán link video (.mp4) trực tiếp — Đồng bộ cho mọi khách:
                   </label>
                   <input
                     id="admin-sample-video-url"
@@ -338,6 +350,23 @@ export function AdminModals({
                     className={`w-full rounded-full px-3.5 py-2 text-white outline-none border ${theme.subCardBg}`}
                   />
                 </div>
+
+                <label className="block rounded-2xl border-2 border-dashed border-[#e6be70]/50 bg-black/30 p-3.5 text-center cursor-pointer hover:bg-black/45 transition">
+                  <Upload className="w-5 h-5 mx-auto text-[#e6be70] mb-1" />
+                  <span className="font-semibold text-[#fff7e8] block">
+                    Hoặc chọn video mẫu (1~5s) từ Album thiết bị
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    Lưu Blob nhẹ máy trong trình duyệt này (để khách ở máy khác
+                    xem được video, hãy dùng ô dán link .mp4 ở trên)
+                  </span>
+                  <input
+                    type="file"
+                    accept="video/*"
+                    onChange={onPickSampleVideoFile}
+                    className="hidden"
+                  />
+                </label>
 
                 {(pendingVideoPreview || formVideoUrl.trim()) && (
                   <div className="rounded-2xl p-2.5 bg-black/40 border border-white/10 flex items-center gap-3">
@@ -468,10 +497,24 @@ export function AdminModals({
                     className={`rounded-2xl p-3 border space-y-2 ${theme.subCardBg}`}
                   >
                     <label
-                      htmlFor="admin-qr-upload"
+                      htmlFor="admin-qr-urls"
                       className="block text-sky-200 font-semibold"
                     >
-                      Tải ảnh Mã QR gốc từ máy:
+                      Dán link ảnh Mã QR (mỗi dòng 1 link — đồng bộ mọi khách):
+                    </label>
+                    <textarea
+                      id="admin-qr-urls"
+                      rows={2}
+                      value={formQrUrlsText}
+                      onChange={(e) => setFormQrUrlsText(e.target.value)}
+                      placeholder="https://.../qr1.png"
+                      className="w-full rounded-2xl px-3 py-2 bg-black/40 border border-white/10 text-white outline-none resize-none"
+                    />
+                    <label
+                      htmlFor="admin-qr-upload"
+                      className="block text-slate-300 text-[11px]"
+                    >
+                      Hoặc chọn ảnh QR trên máy này:
                     </label>
                     <input
                       id="admin-qr-upload"
@@ -536,9 +579,12 @@ export function AdminModals({
                   )}
                   <button
                     type="submit"
+                    disabled={savingSample}
                     className={`flex-1 py-2.5 rounded-full font-bold cursor-pointer ${theme.primaryBtn}`}
                   >
-                    {editingId
+                    {savingSample
+                      ? '⏳ Đang đồng bộ lên đám mây...'
+                      : editingId
                       ? '✓ Lưu Cập Nhật Mẫu'
                       : '✨ Đăng Lên Tàng Ảnh Các'}
                   </button>
@@ -578,7 +624,8 @@ export function AdminModals({
                             ? 'Chỉ trưng bày'
                             : s.codeType === 'vip_locked'
                             ? '🔒 VIP'
-                            : '🎲 Có code'}
+                            : '🎲 Có code'}{' '}
+                          • {s.isCloudSynced ? '☁️ Đám mây' : '📱 Cục bộ'}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -644,10 +691,18 @@ export function AdminModals({
                       placeholder="Tên Skill 1..."
                       className="w-full rounded-full px-3 py-1.5 bg-black/40 border border-white/10 text-white outline-none"
                     />
+                    <input
+                      type="url"
+                      aria-label="Link video .mp4 Skill 1"
+                      value={pollLeftVideoUrlDraft}
+                      onChange={(e) => setPollLeftVideoUrlDraft(e.target.value)}
+                      placeholder="Link .mp4 (đồng bộ mọi khách)..."
+                      className="w-full rounded-full px-3 py-1.5 bg-black/40 border border-white/10 text-white outline-none text-[11px]"
+                    />
                     <label className="block rounded-xl border border-dashed border-[#e6be70]/50 bg-black/30 p-2.5 text-center cursor-pointer hover:bg-black/50">
                       <Upload className="w-4 h-4 mx-auto text-[#e6be70] mb-1" />
                       <span className="text-[11px] text-slate-200">
-                        Chọn từ Album
+                        Hoặc chọn từ Album
                       </span>
                       <input
                         type="file"
@@ -656,9 +711,15 @@ export function AdminModals({
                         className="hidden"
                       />
                     </label>
-                    {(leftPollPreviewUrl || pollVideoUrls.left) && (
+                    {(leftPollPreviewUrl ||
+                      pollLeftVideoUrlDraft.trim() ||
+                      pollVideoUrls.left) && (
                       <video
-                        src={leftPollPreviewUrl || pollVideoUrls.left}
+                        src={
+                          leftPollPreviewUrl ||
+                          pollLeftVideoUrlDraft.trim() ||
+                          pollVideoUrls.left
+                        }
                         autoPlay
                         loop
                         muted
@@ -683,10 +744,18 @@ export function AdminModals({
                       placeholder="Tên Skill 2..."
                       className="w-full rounded-full px-3 py-1.5 bg-black/40 border border-white/10 text-white outline-none"
                     />
+                    <input
+                      type="url"
+                      aria-label="Link video .mp4 Skill 2"
+                      value={pollRightVideoUrlDraft}
+                      onChange={(e) => setPollRightVideoUrlDraft(e.target.value)}
+                      placeholder="Link .mp4 (đồng bộ mọi khách)..."
+                      className="w-full rounded-full px-3 py-1.5 bg-black/40 border border-white/10 text-white outline-none text-[11px]"
+                    />
                     <label className="block rounded-xl border border-dashed border-sky-300/50 bg-black/30 p-2.5 text-center cursor-pointer hover:bg-black/50">
                       <Upload className="w-4 h-4 mx-auto text-sky-300 mb-1" />
                       <span className="text-[11px] text-slate-200">
-                        Chọn từ Album
+                        Hoặc chọn từ Album
                       </span>
                       <input
                         type="file"
@@ -695,9 +764,15 @@ export function AdminModals({
                         className="hidden"
                       />
                     </label>
-                    {(rightPollPreviewUrl || pollVideoUrls.right) && (
+                    {(rightPollPreviewUrl ||
+                      pollRightVideoUrlDraft.trim() ||
+                      pollVideoUrls.right) && (
                       <video
-                        src={rightPollPreviewUrl || pollVideoUrls.right}
+                        src={
+                          rightPollPreviewUrl ||
+                          pollRightVideoUrlDraft.trim() ||
+                          pollVideoUrls.right
+                        }
                         autoPlay
                         loop
                         muted
@@ -868,7 +943,7 @@ export function AdminModals({
                 ) : (
                   ordersInbox.map((ord) => (
                     <div
-                      key={ord.ticketId}
+                      key={ord.id || ord.ticketId}
                       className={`rounded-2xl p-3 border space-y-1 ${theme.subCardBg}`}
                     >
                       <div className="flex items-center justify-between">
@@ -878,7 +953,7 @@ export function AdminModals({
                         <button
                           type="button"
                           aria-label={`Xoá đơn ${ord.ticketId}`}
-                          onClick={() => onDeleteOrder(ord.ticketId)}
+                          onClick={() => onDeleteOrder(ord)}
                           className="text-rose-300 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -971,44 +1046,26 @@ export function AdminModals({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label
-                      htmlFor="admin-webhook"
-                      className="block text-slate-300 mb-1"
-                    >
-                      Discord Webhook nhận đơn:
-                    </label>
-                    <input
-                      id="admin-webhook"
-                      type="url"
-                      value={settingsDraft.discordWebhook}
-                      onChange={(e) =>
-                        setSettingsDraft((s) => ({
-                          ...s,
-                          discordWebhook: e.target.value,
-                        }))
-                      }
-                      placeholder="https://discord.com/api/webhooks/..."
-                      className={`w-full rounded-full px-3 py-2 text-white border ${theme.subCardBg}`}
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="admin-new-pin"
-                      className="block text-rose-300 mb-1"
-                    >
-                      Đổi Mật Lệnh Chủ Các:
-                    </label>
-                    <input
-                      id="admin-new-pin"
-                      type="password"
-                      value={newOwnerPinDraft}
-                      onChange={(e) => setNewOwnerPinDraft(e.target.value)}
-                      placeholder="Để trống nếu giữ nguyên"
-                      className={`w-full rounded-full px-3 py-2 text-white border ${theme.subCardBg}`}
-                    />
-                  </div>
+                <div>
+                  <label
+                    htmlFor="admin-webhook"
+                    className="block text-slate-300 mb-1"
+                  >
+                    Discord Webhook nhận đơn (bảo mật riêng Chủ Các):
+                  </label>
+                  <input
+                    id="admin-webhook"
+                    type="url"
+                    value={settingsDraft.discordWebhook}
+                    onChange={(e) =>
+                      setSettingsDraft((s) => ({
+                        ...s,
+                        discordWebhook: e.target.value,
+                      }))
+                    }
+                    placeholder="https://discord.com/api/webhooks/..."
+                    className={`w-full rounded-full px-3 py-2 text-white border ${theme.subCardBg}`}
+                  />
                 </div>
 
                 <div>

@@ -1,0 +1,238 @@
+{
+  "entities": {
+    "PavilionPublicSettings": {
+      "title": "PavilionPublicSettings",
+      "description": "Public pavilion branding, notices, pricing guide, social links, and music preferences.",
+      "type": "object",
+      "properties": {
+        "splashTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "splashSubtitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "splashQuote": { "type": "string", "maxLength": 400 },
+        "pavilionName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subQuote": { "type": "string", "maxLength": 160 },
+        "marqueeText": { "type": "string", "maxLength": 400 },
+        "vipPasscode": { "type": "string", "maxLength": 64 },
+        "customMp3Url": { "type": "string", "maxLength": 1000 },
+        "socialDiscord": { "type": "string", "maxLength": 500 },
+        "socialFacebook": { "type": "string", "maxLength": 500 },
+        "socialTiktok": { "type": "string", "maxLength": 500 },
+        "tradeNotice": { "type": "string", "maxLength": 3000 },
+        "priceReference": { "type": "string", "maxLength": 3000 },
+        "hideDefaultTracks": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "splashTitle",
+        "splashSubtitle",
+        "pavilionName",
+        "marqueeText",
+        "hideDefaultTracks",
+        "updatedAt"
+      ]
+    },
+    "PavilionPrivateSettings": {
+      "title": "PavilionPrivateSettings",
+      "description": "Admin-only private settings such as Discord webhook URLs.",
+      "type": "object",
+      "properties": {
+        "discordWebhook": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["discordWebhook", "updatedAt"]
+    },
+    "SampleItem": {
+      "title": "SampleItem",
+      "description": "Showcase or gacha code sample video metadata stored in Firestore (external media URLs only, never base64).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "aspect": { "type": "string", "enum": ["9:16", "16:9", "4:3"] },
+        "duration": { "type": "number" },
+        "software": { "type": "string", "maxLength": 100 },
+        "desc": { "type": "string", "maxLength": 1000 },
+        "likes": { "type": "integer" },
+        "isNew": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "scene": { "type": "string", "enum": ["lanterns", "moonlake", "redthread", "lotus", "crimson"] },
+        "codeType": { "type": "string", "enum": ["none", "skill_qr", "idea_qr", "long_drv", "vip_locked"] },
+        "locked": { "type": "boolean" },
+        "videoUrl": { "type": "string", "maxLength": 1500 },
+        "thumbUrl": { "type": "string", "maxLength": 1500 },
+        "qrUrls": { "type": "array", "description": "Up to 10 external QR image URLs" },
+        "drvUrl": { "type": "string", "maxLength": 1500 },
+        "vipPin": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "code",
+        "title",
+        "category",
+        "aspect",
+        "duration",
+        "likes",
+        "isNew",
+        "isDemo",
+        "isPublic",
+        "scene",
+        "codeType",
+        "locked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SkillPoll": {
+      "title": "SkillPoll",
+      "description": "Active head-to-head skill battle poll configuration and live vote counts.",
+      "type": "object",
+      "properties": {
+        "pollId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "leftName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "rightName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "leftVotes": { "type": "integer" },
+        "rightVotes": { "type": "integer" },
+        "leftScene": { "type": "string", "enum": ["lanterns", "moonlake", "redthread", "lotus", "crimson"] },
+        "rightScene": { "type": "string", "enum": ["lanterns", "moonlake", "redthread", "lotus", "crimson"] },
+        "leftDuration": { "type": "number" },
+        "rightDuration": { "type": "number" },
+        "leftAspect": { "type": "string", "enum": ["9:16", "16:9", "4:3"] },
+        "rightAspect": { "type": "string", "enum": ["9:16", "16:9", "4:3"] },
+        "leftVideoUrl": { "type": "string", "maxLength": 1500 },
+        "rightVideoUrl": { "type": "string", "maxLength": 1500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "pollId",
+        "title",
+        "leftName",
+        "rightName",
+        "leftVotes",
+        "rightVotes",
+        "leftScene",
+        "rightScene",
+        "leftDuration",
+        "rightDuration",
+        "leftAspect",
+        "rightAspect",
+        "updatedAt"
+      ]
+    },
+    "GuestNote": {
+      "title": "GuestNote",
+      "description": "Public guestbook note posted by visitors.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "author": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "time": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "author", "text", "time", "isPublic", "createdAt"]
+    },
+    "OrderTicket": {
+      "title": "OrderTicket",
+      "description": "Customer order ticket containing contact PII, strictly readable only by Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketId": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "date": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "client": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contact": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "qty": { "type": "integer" },
+        "vibe": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "aspect": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "codes": { "type": "array", "description": "Up to 30 selected sample code labels" },
+        "needPrivacy": { "type": "boolean" },
+        "idea": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "priceDisplay": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["pending", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ticketId",
+        "date",
+        "client",
+        "contact",
+        "serviceName",
+        "qty",
+        "vibe",
+        "aspect",
+        "codes",
+        "needPrivacy",
+        "idea",
+        "priceDisplay",
+        "status",
+        "createdAt"
+      ]
+    },
+    "CustomTrack": {
+      "title": "CustomTrack",
+      "description": "External music track record synced across devices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "externalUrl": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "externalUrl", "isPublic", "createdAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Trusted RBAC document granting admin privileges to a UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin"] }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/settings/pavilion": {
+      "schema": { "$ref": "#/entities/PavilionPublicSettings" },
+      "description": "Public pavilion configuration read by all visitors and edited only by Admin."
+    },
+    "/settings/private": {
+      "schema": { "$ref": "#/entities/PavilionPrivateSettings" },
+      "description": "Admin-only private integration secrets (e.g., Discord webhook URL)."
+    },
+    "/samples/{sampleId}": {
+      "schema": { "$ref": "#/entities/SampleItem" },
+      "description": "Showcase and gacha sample items; publicly readable, admin-managed, with strict +/-1 like updates."
+    },
+    "/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/SkillPoll" },
+      "description": "Active skill battle poll (`polls/active`); publicly readable, admin-configured, with strict +1 single-side vote increments."
+    },
+    "/guestNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/GuestNote" },
+      "description": "Public guestbook wall; publicly readable and creatable with strict bounds, admin-deletable."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderTicket" },
+      "description": "Customer order tickets with contact PII; create-only for customers, strictly readable/listable/updatable/deletable only by Admin."
+    },
+    "/customTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/CustomTrack" },
+      "description": "Public external MP3 music tracks managed by Admin."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Trusted RBAC allowlist for additional admin UIDs; never client-writable."
+    }
+  }
+}

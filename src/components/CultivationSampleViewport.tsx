@@ -9,6 +9,7 @@ export interface SampleViewportInput {
   scene?: SampleScene;
   duration?: number;
   videoUrl?: string;
+  thumbUrl?: string;
   hasIdbVideo?: boolean;
   hasIdbThumb?: boolean;
 }
@@ -102,7 +103,7 @@ export function CultivationSampleViewport({
   // Load lightweight JPEG thumbnail Blob from IndexedDB and revoke on unmount
   useEffect(() => {
     if (!resolvedIdbThumbKey) {
-      setThumbUrl('');
+      setThumbUrl(sample?.thumbUrl || '');
       return;
     }
     let cancelled = false;
@@ -110,7 +111,11 @@ export function CultivationSampleViewport({
 
     void (async () => {
       const blob = await loadMediaBlob(resolvedIdbThumbKey);
-      if (cancelled || !blob) return;
+      if (cancelled) return;
+      if (!blob) {
+        setThumbUrl(sample?.thumbUrl || '');
+        return;
+      }
       createdUrl = URL.createObjectURL(blob);
       setThumbUrl(createdUrl);
     })();
@@ -120,7 +125,7 @@ export function CultivationSampleViewport({
       safeRevokeObjectUrl(createdUrl);
       setThumbUrl('');
     };
-  }, [resolvedIdbThumbKey]);
+  }, [resolvedIdbThumbKey, sample?.thumbUrl]);
 
   // Load IndexedDB video Blob ONLY while granted an active playback slot;
   // immediately revoke ObjectURL when leaving view or exceeding the 3-video cap

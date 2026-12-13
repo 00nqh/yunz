@@ -1,0 +1,354 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVE HELPERS ====================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'zanavalueteam@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isSafeOptionalUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (val.size() == 0 || val.matches('^https?://.*'));
+    }
+
+    function isValidScene(scene) {
+      return scene in ['lanterns', 'moonlake', 'redthread', 'lotus', 'crimson'];
+    }
+
+    function isValidAspect(aspect) {
+      return aspect in ['9:16', '16:9', '4:3'];
+    }
+
+    function isValidCodeType(codeType) {
+      return codeType in ['none', 'skill_qr', 'idea_qr', 'long_drv', 'vip_locked'];
+    }
+
+    function isValidUrlList(arr, maxItems) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 1500 && arr[0].matches('^https?://.*')));
+    }
+
+    function isValidCodeLabelList(arr, maxItems) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 200));
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidPavilionSettings(data) {
+      return data.keys().hasAll([
+          'splashTitle', 'splashSubtitle', 'pavilionName', 'marqueeText',
+          'hideDefaultTracks', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'splashTitle', 'splashSubtitle', 'splashQuote', 'pavilionName',
+          'subQuote', 'marqueeText', 'vipPasscode', 'customMp3Url',
+          'socialDiscord', 'socialFacebook', 'socialTiktok',
+          'tradeNotice', 'priceReference', 'hideDefaultTracks', 'updatedAt'
+        ])
+        && data.splashTitle is string && data.splashTitle.size() >= 1 && data.splashTitle.size() <= 120
+        && data.splashSubtitle is string && data.splashSubtitle.size() >= 1 && data.splashSubtitle.size() <= 120
+        && (!('splashQuote' in data) || (data.splashQuote is string && data.splashQuote.size() <= 400))
+        && data.pavilionName is string && data.pavilionName.size() >= 1 && data.pavilionName.size() <= 120
+        && (!('subQuote' in data) || (data.subQuote is string && data.subQuote.size() <= 160))
+        && data.marqueeText is string && data.marqueeText.size() <= 400
+        && (!('vipPasscode' in data) || (data.vipPasscode is string && data.vipPasscode.size() <= 64))
+        && (!('customMp3Url' in data) || isSafeOptionalUrl(data.customMp3Url, 1000))
+        && (!('socialDiscord' in data) || (data.socialDiscord is string && data.socialDiscord.size() <= 500))
+        && (!('socialFacebook' in data) || (data.socialFacebook is string && data.socialFacebook.size() <= 500))
+        && (!('socialTiktok' in data) || (data.socialTiktok is string && data.socialTiktok.size() <= 500))
+        && (!('tradeNotice' in data) || (data.tradeNotice is string && data.tradeNotice.size() <= 3000))
+        && (!('priceReference' in data) || (data.priceReference is string && data.priceReference.size() <= 3000))
+        && data.hideDefaultTracks is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateSettings(data) {
+      return data.keys().hasAll(['discordWebhook', 'updatedAt'])
+        && data.keys().hasOnly(['discordWebhook', 'updatedAt'])
+        && isSafeOptionalUrl(data.discordWebhook, 500)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSample(data, sampleId) {
+      return data.keys().hasAll([
+          'id', 'code', 'title', 'category', 'aspect', 'duration',
+          'likes', 'isNew', 'isDemo', 'isPublic', 'scene', 'codeType',
+          'locked', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'title', 'category', 'aspect', 'duration',
+          'software', 'desc', 'likes', 'isNew', 'isDemo', 'isPublic',
+          'scene', 'codeType', 'locked', 'videoUrl', 'thumbUrl',
+          'qrUrls', 'drvUrl', 'vipPin', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == sampleId && isValidId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 32
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.aspect is string && isValidAspect(data.aspect)
+        && data.duration is number && data.duration > 0 && data.duration <= 600
+        && (!('software' in data) || (data.software is string && data.software.size() <= 100))
+        && (!('desc' in data) || (data.desc is string && data.desc.size() <= 1000))
+        && data.likes is int && data.likes >= 0 && data.likes <= 10000000
+        && data.isNew is bool
+        && data.isDemo is bool
+        && data.isPublic is bool
+        && data.scene is string && isValidScene(data.scene)
+        && data.codeType is string && isValidCodeType(data.codeType)
+        && data.locked is bool
+        && (!('videoUrl' in data) || isSafeOptionalUrl(data.videoUrl, 1500))
+        && (!('thumbUrl' in data) || isSafeOptionalUrl(data.thumbUrl, 1500))
+        && (!('qrUrls' in data) || isValidUrlList(data.qrUrls, 10))
+        && (!('drvUrl' in data) || isSafeOptionalUrl(data.drvUrl, 1500))
+        && (!('vipPin' in data) || (data.vipPin is string && data.vipPin.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPoll(data) {
+      return data.keys().hasAll([
+          'pollId', 'title', 'leftName', 'rightName', 'leftVotes', 'rightVotes',
+          'leftScene', 'rightScene', 'leftDuration', 'rightDuration',
+          'leftAspect', 'rightAspect', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pollId', 'title', 'subtitle', 'leftName', 'rightName',
+          'leftVotes', 'rightVotes', 'leftScene', 'rightScene',
+          'leftDuration', 'rightDuration', 'leftAspect', 'rightAspect',
+          'leftVideoUrl', 'rightVideoUrl', 'updatedAt'
+        ])
+        && isValidId(data.pollId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 240))
+        && data.leftName is string && data.leftName.size() >= 1 && data.leftName.size() <= 120
+        && data.rightName is string && data.rightName.size() >= 1 && data.rightName.size() <= 120
+        && data.leftVotes is int && data.leftVotes >= 0 && data.leftVotes <= 10000000
+        && data.rightVotes is int && data.rightVotes >= 0 && data.rightVotes <= 10000000
+        && data.leftScene is string && isValidScene(data.leftScene)
+        && data.rightScene is string && isValidScene(data.rightScene)
+        && data.leftDuration is number && data.leftDuration > 0 && data.leftDuration <= 600
+        && data.rightDuration is number && data.rightDuration > 0 && data.rightDuration <= 600
+        && data.leftAspect is string && isValidAspect(data.leftAspect)
+        && data.rightAspect is string && isValidAspect(data.rightAspect)
+        && (!('leftVideoUrl' in data) || isSafeOptionalUrl(data.leftVideoUrl, 1500))
+        && (!('rightVideoUrl' in data) || isSafeOptionalUrl(data.rightVideoUrl, 1500))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGuestNote(data, noteId) {
+      return data.keys().hasAll(['id', 'author', 'text', 'time', 'isPublic', 'createdAt'])
+        && data.keys().hasOnly(['id', 'author', 'text', 'time', 'isPublic', 'createdAt'])
+        && data.id is string && data.id == noteId && isValidId(data.id)
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 80
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
+        && data.time is string && data.time.size() >= 1 && data.time.size() <= 40
+        && data.isPublic is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.keys().hasAll([
+          'id', 'ticketId', 'date', 'client', 'contact', 'serviceName',
+          'qty', 'vibe', 'aspect', 'codes', 'needPrivacy', 'idea',
+          'priceDisplay', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ticketId', 'date', 'client', 'contact', 'serviceName',
+          'qty', 'vibe', 'aspect', 'codes', 'needPrivacy', 'idea',
+          'priceDisplay', 'status', 'createdAt'
+        ])
+        && data.id is string && data.id == orderId && isValidId(data.id)
+        && data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 32
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 60
+        && data.client is string && data.client.size() >= 1 && data.client.size() <= 120
+        && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 160
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 100
+        && data.qty is int && data.qty >= 1 && data.qty <= 50
+        && data.vibe is string && data.vibe.size() >= 1 && data.vibe.size() <= 80
+        && data.aspect is string && data.aspect.size() >= 1 && data.aspect.size() <= 30
+        && isValidCodeLabelList(data.codes, 30)
+        && data.needPrivacy is bool
+        && data.idea is string && data.idea.size() >= 1 && data.idea.size() <= 1200
+        && data.priceDisplay is string && data.priceDisplay.size() >= 1 && data.priceDisplay.size() <= 60
+        && data.status in ['pending', 'completed', 'cancelled']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCustomTrack(data, trackId) {
+      return data.keys().hasAll(['id', 'name', 'externalUrl', 'isPublic', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'externalUrl', 'isPublic', 'createdAt'])
+        && data.id is string && data.id == trackId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.externalUrl is string && data.externalUrl.size() >= 8 && data.externalUrl.size() <= 1500
+        && data.externalUrl.matches('^https?://.*')
+        && data.isPublic is bool
+        && data.createdAt is timestamp;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // Trusted RBAC admin table (never client-writable)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == uid));
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // Public pavilion settings (single document)
+    match /settings/pavilion {
+      allow get: if resource == null || existing().pavilionName is string || isAdmin();
+      allow create: if isValidPavilionSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidPavilionSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Private admin-only settings (e.g., Discord webhook secret)
+    match /settings/private {
+      allow get: if isAdmin();
+      allow create: if isValidPrivateSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidPrivateSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Samples showcase & gacha codes
+    match /samples/{sampleId} {
+      allow get: if isValidId(sampleId) && (resource == null || existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(sampleId)
+        && isValidSample(incoming(), sampleId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(sampleId)
+        && isValidSample(incoming(), sampleId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin full edit
+          isAdmin() ||
+          // Tier 2: Public visitor single like/unlike delta (+/- 1 only)
+          (
+            existing().isPublic == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'updatedAt'])
+            && (
+              incoming().likes == existing().likes + 1 ||
+              (existing().likes > 0 && incoming().likes == existing().likes - 1)
+            )
+          )
+        );
+      allow delete: if isValidId(sampleId) && isAdmin();
+    }
+
+    // Active skill battle poll
+    match /polls/{pollId} {
+      allow get: if isValidId(pollId) && (pollId == 'active' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(pollId)
+        && isValidPoll(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(pollId)
+        && isValidPoll(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin full poll configuration or reset
+          isAdmin() ||
+          // Tier 2: Public single-side +1 vote on active poll
+          (
+            pollId == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['leftVotes', 'rightVotes', 'updatedAt'])
+            && (
+              (incoming().leftVotes == existing().leftVotes + 1 && incoming().rightVotes == existing().rightVotes) ||
+              (incoming().rightVotes == existing().rightVotes + 1 && incoming().leftVotes == existing().leftVotes)
+            )
+          )
+        );
+      allow delete: if isValidId(pollId) && isAdmin();
+    }
+
+    // Public guestbook wall
+    match /guestNotes/{noteId} {
+      allow get: if isValidId(noteId) && (resource == null || existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(noteId)
+        && isValidGuestNote(incoming(), noteId)
+        && incoming().isPublic == true
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(noteId)
+        && isValidGuestNote(incoming(), noteId)
+        && incoming().createdAt == existing().createdAt
+        && isAdmin();
+      allow delete: if isValidId(noteId) && isAdmin();
+    }
+
+    // Customer orders (PII isolated: customers may create pending orders only; Admin-only reads & management)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId)
+        && isValidOrder(incoming(), orderId)
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(orderId)
+        && isValidOrder(incoming(), orderId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+        && isAdmin();
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // External music tracks
+    match /customTracks/{trackId} {
+      allow get: if isValidId(trackId) && (resource == null || existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(trackId)
+        && isValidCustomTrack(incoming(), trackId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isValidId(trackId)
+        && isValidCustomTrack(incoming(), trackId)
+        && incoming().createdAt == existing().createdAt
+        && isAdmin();
+      allow delete: if isValidId(trackId) && isAdmin();
+    }
+  }
+}
