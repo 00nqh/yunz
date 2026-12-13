@@ -1,0 +1,223 @@
+import {
+  DEFAULT_SETTINGS,
+  INPUT_CODE_STYLES,
+  ORDER_SERVICES,
+  ORDER_STYLES,
+} from '../constants';
+import type {
+  OrderServiceId,
+  OrderTicket,
+  PavilionSettings,
+  SampleItem,
+} from '../types';
+
+export function hashSecretPin(pin: string): string {
+  const str = `vdc_salt_${String(pin).trim()}`;
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `h_${(h >>> 0).toString(16)}`;
+}
+
+export function normalizeSettings(
+  saved: Partial<PavilionSettings>
+): PavilionSettings {
+  const merged: PavilionSettings = { ...DEFAULT_SETTINGS, ...saved };
+  if (
+    merged.splashSubtitle === 'TÀNG ẢNH LƯU QUANG • 1~5S' ||
+    merged.splashSubtitle === 'Tàng Ảnh Lưu Quang • 1~5s'
+  ) {
+    merged.splashSubtitle = 'Tàng Ảnh Lưu Quang';
+  }
+  if (merged.subQuote === 'Tàng Ảnh Các • Lưu giữ nhịp điệu 1~5s') {
+    merged.subQuote = 'Tàng Ảnh Các';
+  }
+  return merged;
+}
+
+export function calculateOrderEstimate(
+  serviceId: OrderServiceId,
+  rawQty: number
+): { serviceName: string; priceDisplay: string; qty: number } {
+  const srv =
+    ORDER_SERVICES.find((x) => x.id === serviceId) || ORDER_SERVICES[0];
+  const qty = Math.max(1, Number(rawQty) || 1);
+  const minTotal = srv.minPrice * qty;
+  const maxTotal = srv.maxPrice * qty;
+  return {
+    serviceName: srv.name,
+    qty,
+    priceDisplay:
+      minTotal === maxTotal ? `${minTotal}k` : `${minTotal}–${maxTotal}k`,
+  };
+}
+
+export function calculateSkillShopEstimate(selectedCount: number): string {
+  const count = Math.max(0, Math.floor(selectedCount));
+  if (count === 0) return '0k';
+  return `${count * 5}–${count * 7}k`;
+}
+
+export function resolveOrderStyle(
+  orderService: OrderServiceId,
+  orderStyle: string
+): string {
+  if (orderService === 'remake_skill') {
+    return 'Theo skill yêu cầu';
+  }
+  if (orderService === 'input_code') {
+    return INPUT_CODE_STYLES.includes(orderStyle)
+      ? orderStyle
+      : INPUT_CODE_STYLES[0];
+  }
+  return ORDER_STYLES.includes(orderStyle) ? orderStyle : ORDER_STYLES[0];
+}
+
+export interface JadeOrderValidationInput {
+  clientName: string;
+  clientContact: string;
+  musicIdea: string;
+  agreedRules: boolean;
+}
+
+export function validateJadeOrder(
+  input: JadeOrderValidationInput
+): string | null {
+  const cleanName = input.clientName.trim();
+  const cleanContact = input.clientContact.trim();
+  const cleanIdea = input.musicIdea.trim();
+
+  if (!cleanName || !cleanContact || !cleanIdea) {
+    return '⚠️ Vui lòng điền đầy đủ cả 3 mục: Tên / @username, Tik / FB / Dis và Link nhạc & mô tả!';
+  }
+  if (!/@\S+/.test(cleanName)) {
+    return '⚠️ Mục Tên / @username bắt buộc phải có @username (VD: Vân / @vandiep)!';
+  }
+  if (!input.agreedRules) {
+    return '⚠️ Vui lòng chạm Đóng Ấn Chu Sa cam kết quy tắc trước khi tạo đơn!';
+  }
+  return null;
+}
+
+export interface SkillShopValidationInput {
+  selectedCount: number;
+  clientName: string;
+  clientContact: string;
+  agreedRules: boolean;
+}
+
+export function validateSkillShopOrder(
+  input: SkillShopValidationInput
+): string | null {
+  if (input.selectedCount === 0) {
+    return '⚠️ Hãy chọn ít nhất 1 mẫu skill (mỗi skill tối đa 1)!';
+  }
+  const cleanName = input.clientName.trim();
+  const cleanContact = input.clientContact.trim();
+  if (!cleanName || !/@\S+/.test(cleanName)) {
+    return '⚠️ Mục Tên / @username bắt buộc phải điền kèm @username!';
+  }
+  if (!cleanContact) {
+    return '⚠️ Vui lòng điền thông tin liên hệ Tik / FB / Dis!';
+  }
+  if (!input.agreedRules) {
+    return '⚠️ Hãy chạm Đóng Ấn Chu Sa xác nhận quy tắc giao dịch!';
+  }
+  return null;
+}
+
+export function calculatePollPercentages(
+  leftVotes: number,
+  rightVotes: number
+): { total: number; leftPercent: number; rightPercent: number } {
+  const left = Math.max(0, Number(leftVotes) || 0);
+  const right = Math.max(0, Number(rightVotes) || 0);
+  const total = left + right;
+  const leftPercent = total > 0 ? Math.round((left / total) * 100) : 50;
+  const rightPercent = total > 0 ? 100 - leftPercent : 50;
+  return { total, leftPercent, rightPercent };
+}
+
+export function filterSamples(
+  samples: SampleItem[],
+  activeTag: string,
+  searchQuery: string
+): SampleItem[] {
+  const q = searchQuery.trim().toLowerCase();
+  return samples.filter((s) => {
+    if (activeTag === '🌟 Mới ra lò' && !s.isNew) return false;
+    if (activeTag === '🔒' && !s.locked) return false;
+    if (
+      activeTag !== 'Tất cả' &&
+      activeTag !== '🌟 Mới ra lò' &&
+      activeTag !== '🔒' &&
+      s.category !== activeTag
+    ) {
+      return false;
+    }
+    if (q) {
+      const hay =
+        `${s.code} ${s.title} ${s.category} ${s.software} ${s.desc}`.toLowerCase();
+      return hay.includes(q);
+    }
+    return true;
+  });
+}
+
+export function lookupOrders(
+  orders: OrderTicket[],
+  query: string
+): OrderTicket[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return orders.filter(
+    (ord) =>
+      String(ord.ticketId || '')
+        .toLowerCase()
+        .includes(q) ||
+      String(ord.client || '')
+        .toLowerCase()
+        .includes(q)
+  );
+}
+
+export function validateVipPasscode(
+  inputPin: string,
+  globalPasscode: string,
+  samplePin?: string
+): 'global' | 'sample' | null {
+  const clean = inputPin.trim().toLowerCase();
+  if (!clean) return null;
+  const globalPass = String(globalPasscode || 'HOATHANH')
+    .trim()
+    .toLowerCase();
+  const specificPass = String(samplePin || '')
+    .trim()
+    .toLowerCase();
+  if (clean === globalPass) return 'global';
+  if (specificPass && clean === specificPass) return 'sample';
+  return null;
+}
+
+export interface GuideBlock {
+  type: 'heading' | 'quote' | 'text';
+  text: string;
+}
+
+export function parseGuideBlocks(rawText: string): GuideBlock[] {
+  return String(rawText || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .map((t) => {
+      if (t.startsWith('#')) {
+        return { type: 'heading', text: t };
+      }
+      if (t.startsWith('|')) {
+        return { type: 'quote', text: t.slice(1).trim() };
+      }
+      return { type: 'text', text: t };
+    });
+}

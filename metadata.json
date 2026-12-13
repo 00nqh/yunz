@@ -1,0 +1,6 @@
+{
+  "name": "Vân Điệp Các — Tàng Ảnh Lưu Quang",
+  "description": "Tàng Ảnh Các cổ phong trưng bày mẫu edit video 1~5s, Đài Bình Chọn Skill, Gieo Quẻ Nhận Code, Góc Nhạc Cổ Cầm, Nơi Mua Skill và Đài Khắc Ngọc Giản Thĩnh Mẫu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

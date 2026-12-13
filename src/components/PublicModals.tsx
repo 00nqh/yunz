@@ -1,0 +1,1259 @@
+import React from 'react';
+import { Download, ExternalLink, Lock, X } from 'lucide-react';
+import {
+  INPUT_CODE_STYLES,
+  ORDER_SERVICES,
+  ORDER_STYLES,
+  SKILL_SHOP_CATEGORIES,
+} from '../constants';
+import type {
+  ActiveModalType,
+  AspectRatioOption,
+  GuestNote,
+  GuestbookTabType,
+  OrderServiceId,
+  OrderTicket,
+  PavilionSettings,
+  QrAsset,
+  SampleItem,
+  ThemeConfig,
+} from '../types';
+import { CultivationSampleViewport } from './CultivationSampleViewport';
+import { GuideBlocks } from './GuideBlocks';
+
+export interface PublicModalsProps {
+  activeModal: ActiveModalType;
+  setActiveModal: (modal: ActiveModalType) => void;
+  theme: ThemeConfig;
+  settings: PavilionSettings;
+  samples: SampleItem[];
+  rankedByLikes: SampleItem[];
+  mediaUrlsMap: Record<string, string>;
+  qrUrlsMap: Record<string, QrAsset[]>;
+  isSampleLockedForVisitor: (sample: SampleItem) => boolean;
+  onOpenSkillShopFromCard: (sample: SampleItem, e?: React.MouseEvent) => void;
+
+  // Guestbook
+  guestbookTab: GuestbookTabType;
+  setGuestbookTab: (tab: GuestbookTabType) => void;
+  guestNotes: GuestNote[];
+  noteAuthor: string;
+  setNoteAuthor: (v: string) => void;
+  noteContent: string;
+  setNoteContent: (v: string) => void;
+  onAddGuestNote: (e: React.FormEvent) => void;
+  orderLookupQuery: string;
+  setOrderLookupQuery: (v: string) => void;
+  matchedLookupOrders: OrderTicket[];
+
+  // Order Guide (Thĩnh Mẫu)
+  orderTab: 'builder' | 'guide';
+  setOrderTab: (tab: 'builder' | 'guide') => void;
+  orderService: OrderServiceId;
+  setOrderService: (id: OrderServiceId) => void;
+  orderStyle: string;
+  setOrderStyle: (style: string) => void;
+  orderQty: number;
+  setOrderQty: React.Dispatch<React.SetStateAction<number>>;
+  orderAspect: AspectRatioOption;
+  setOrderAspect: (aspect: AspectRatioOption) => void;
+  orderCodes: string[];
+  onToggleCodeInOrder: (sample: SampleItem) => void;
+  orderClientName: string;
+  setOrderClientName: (v: string) => void;
+  orderClientContact: string;
+  setOrderClientContact: (v: string) => void;
+  orderMusicIdea: string;
+  setOrderMusicIdea: (v: string) => void;
+  orderNeedPrivacy: boolean;
+  setOrderNeedPrivacy: (v: boolean) => void;
+  orderAgreedRules: boolean;
+  setOrderAgreedRules: React.Dispatch<React.SetStateAction<boolean>>;
+  orderError: string;
+  currentEstimate: { serviceName: string; priceDisplay: string; qty: number };
+  onMintJadeOrder: (e: React.FormEvent) => void;
+
+  // Minted ticket shared between orderGuide and skillShop
+  mintedTicket: OrderTicket | null;
+  setMintedTicket: (ticket: OrderTicket | null) => void;
+  sendingTalisman: boolean;
+  talismanSent: boolean;
+  onSendFlyingTalisman: () => void;
+  onDownloadTicketPng: () => void;
+
+  // Skill Shop (Nơi Mua Skill)
+  selectedSkillIds: string[];
+  selectedSkillObjects: SampleItem[];
+  onToggleUniqueSkill: (sample: SampleItem) => void;
+  skillShopFilter: string;
+  setSkillShopFilter: (cat: string) => void;
+  skillShopEstimateText: string;
+  skillClientName: string;
+  setSkillClientName: (v: string) => void;
+  skillClientContact: string;
+  setSkillClientContact: (v: string) => void;
+  skillClientNote: string;
+  setSkillClientNote: (v: string) => void;
+  skillNeedPrivacy: boolean;
+  setSkillNeedPrivacy: (v: boolean) => void;
+  skillAgreedRules: boolean;
+  setSkillAgreedRules: React.Dispatch<React.SetStateAction<boolean>>;
+  skillError: string;
+  onMintSkillShopOrder: (e: React.FormEvent) => void;
+
+  // Fortune Slip & VIP
+  fortuneSample: SampleItem | null;
+  vipInputPin: string;
+  setVipInputPin: (v: string) => void;
+  onUnlockVipSubmit: (e: React.FormEvent) => void;
+}
+
+export function PublicModals({
+  activeModal,
+  setActiveModal,
+  theme,
+  settings,
+  samples,
+  rankedByLikes,
+  mediaUrlsMap,
+  qrUrlsMap,
+  isSampleLockedForVisitor,
+  onOpenSkillShopFromCard,
+  guestbookTab,
+  setGuestbookTab,
+  guestNotes,
+  noteAuthor,
+  setNoteAuthor,
+  noteContent,
+  setNoteContent,
+  onAddGuestNote,
+  orderLookupQuery,
+  setOrderLookupQuery,
+  matchedLookupOrders,
+  orderTab,
+  setOrderTab,
+  orderService,
+  setOrderService,
+  orderStyle,
+  setOrderStyle,
+  orderQty,
+  setOrderQty,
+  orderAspect,
+  setOrderAspect,
+  orderCodes,
+  onToggleCodeInOrder,
+  orderClientName,
+  setOrderClientName,
+  orderClientContact,
+  setOrderClientContact,
+  orderMusicIdea,
+  setOrderMusicIdea,
+  orderNeedPrivacy,
+  setOrderNeedPrivacy,
+  orderAgreedRules,
+  setOrderAgreedRules,
+  orderError,
+  currentEstimate,
+  onMintJadeOrder,
+  mintedTicket,
+  setMintedTicket,
+  sendingTalisman,
+  talismanSent,
+  onSendFlyingTalisman,
+  onDownloadTicketPng,
+  selectedSkillIds,
+  selectedSkillObjects,
+  onToggleUniqueSkill,
+  skillShopFilter,
+  setSkillShopFilter,
+  skillShopEstimateText,
+  skillClientName,
+  setSkillClientName,
+  skillClientContact,
+  setSkillClientContact,
+  skillClientNote,
+  setSkillClientNote,
+  skillNeedPrivacy,
+  setSkillNeedPrivacy,
+  skillAgreedRules,
+  setSkillAgreedRules,
+  skillError,
+  onMintSkillShopOrder,
+  fortuneSample,
+  vipInputPin,
+  setVipInputPin,
+  onUnlockVipSubmit,
+}: PublicModalsProps) {
+  if (!activeModal) return null;
+
+  return (
+    <>
+      {/* MODAL 1: 🌟 MẪU MỚI RA LÒ */}
+      {activeModal === 'newSamples' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mẫu Mới Ra Lò"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            className={`rounded-3xl p-4 w-full max-w-sm border space-y-3 ${theme.cardBg}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
+                🌟 Mẫu Mới Ra Lò
+              </h3>
+              <button
+                type="button"
+                aria-label="Đóng Mẫu Mới Ra Lò"
+                onClick={() => setActiveModal(null)}
+                className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {samples
+                .filter((s) => s.isNew && !isSampleLockedForVisitor(s))
+                .slice(0, 3)
+                .map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={(e) => onOpenSkillShopFromCard(s, e)}
+                    aria-label={`Chọn mẫu mới ${s.code} ${s.title}`}
+                    className="rounded-2xl overflow-hidden border border-white/15 bg-black/40 cursor-pointer text-left"
+                  >
+                    <div className="w-full aspect-[9/16]">
+                      <CultivationSampleViewport
+                        sample={s}
+                        videoUrl={mediaUrlsMap[s.id] || ''}
+                      />
+                    </div>
+                    <div className="p-1.5 text-center">
+                      <p className="text-[10px] font-bold text-[#fde68a] truncate">
+                        {s.code}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveModal(null)}
+              className={`w-full py-2.5 rounded-full text-xs font-bold cursor-pointer ${theme.primaryBtn}`}
+            >
+              Vào Xem Toàn Bộ Tàng Ảnh
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: 💌 SỔ LƯU QUANG (LƯU BÚT, TOP MẪU, TRA ĐƠN) */}
+      {activeModal === 'guestbook' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sổ Lưu Quang"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            className={`rounded-3xl p-4 w-full max-w-md max-h-[88vh] overflow-y-auto border space-y-3.5 ${theme.cardBg}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
+                💌 Sổ Lưu Quang
+              </h3>
+              <button
+                type="button"
+                aria-label="Đóng Sổ Lưu Quang"
+                onClick={() => setActiveModal(null)}
+                className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 text-xs font-semibold">
+              {(
+                [
+                  { id: 'notes', label: '💌 Lưu bút' },
+                  { id: 'top', label: '🏆 Top mẫu' },
+                  { id: 'lookup', label: '🔎 Tra đơn' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setGuestbookTab(t.id)}
+                  className={`py-2 rounded-full cursor-pointer ${
+                    guestbookTab === t.id
+                      ? theme.primaryBtn
+                      : 'bg-black/35 text-slate-300'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {guestbookTab === 'notes' && (
+              <div className="space-y-3 text-xs">
+                <form onSubmit={onAddGuestNote} className="space-y-2">
+                  <input
+                    type="text"
+                    aria-label="Tên hoặc username lưu bút"
+                    value={noteAuthor}
+                    onChange={(e) => setNoteAuthor(e.target.value)}
+                    placeholder="Tên / @username của bạn..."
+                    className={`w-full rounded-full px-3.5 py-2 text-white outline-none border ${theme.subCardBg}`}
+                  />
+                  <textarea
+                    rows={2}
+                    aria-label="Nội dung lưu bút"
+                    value={noteContent}
+                    onChange={(e) => setNoteContent(e.target.value)}
+                    placeholder="Để lại lời nhắn hoặc gợi ý nhạc cho Chủ Các..."
+                    className={`w-full rounded-2xl px-3.5 py-2 text-white outline-none border resize-none ${theme.subCardBg}`}
+                  />
+                  <button
+                    type="submit"
+                    className={`w-full py-2.5 rounded-full font-bold cursor-pointer ${theme.primaryBtn}`}
+                  >
+                    💌 Ghim Lên Tường Lưu Bút
+                  </button>
+                </form>
+
+                <div className="space-y-2 max-h-56 overflow-y-auto">
+                  {guestNotes.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`rounded-2xl p-2.5 border space-y-1 ${theme.subCardBg}`}
+                    >
+                      <div className="flex items-center justify-between text-[11px]">
+                        <strong className="text-[#fde68a]">{n.author}</strong>
+                        <span className="text-slate-400">{n.time}</span>
+                      </div>
+                      <p className="text-slate-200">{n.text}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {guestbookTab === 'top' && (
+              <div className="space-y-2 text-xs max-h-72 overflow-y-auto">
+                {rankedByLikes.slice(0, 8).map((s, idx) => (
+                  <div
+                    key={s.id}
+                    className={`rounded-2xl p-2.5 border flex items-center justify-between ${theme.subCardBg}`}
+                  >
+                    <div className="min-w-0 pr-2">
+                      <p className="font-bold text-white truncate">
+                        #{idx + 1} • {s.code} {s.title}
+                      </p>
+                      <p className="text-[10px] text-slate-400">{s.category}</p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-200 font-bold shrink-0">
+                      ❤️ {s.likes || 0}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {guestbookTab === 'lookup' && (
+              <div className="space-y-2.5 text-xs">
+                <input
+                  type="text"
+                  aria-label="Tra cứu mã đơn hoặc username"
+                  value={orderLookupQuery}
+                  onChange={(e) => setOrderLookupQuery(e.target.value)}
+                  placeholder="Nhập mã đơn (#NG-1234) hoặc @username..."
+                  className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                />
+                {orderLookupQuery.trim() && matchedLookupOrders.length === 0 && (
+                  <p className="text-center text-slate-400 py-4">
+                    Chưa tìm thấy đơn khớp trên thiết bị này.
+                  </p>
+                )}
+                {matchedLookupOrders.map((ord) => (
+                  <div
+                    key={ord.ticketId}
+                    className={`rounded-2xl p-3 border space-y-1 ${theme.subCardBg}`}
+                  >
+                    <p className="font-mono font-bold text-[#fde68a]">
+                      {ord.ticketId} • ~{ord.priceDisplay}
+                    </p>
+                    <p className="text-white font-semibold">
+                      {ord.client} ({ord.contact})
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      {ord.serviceName} • {ord.vibe} • Khung {ord.aspect}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: 🏮 THĨNH MẪU */}
+      {activeModal === 'orderGuide' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thĩnh Mẫu"
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+        >
+          <div
+            className={`rounded-3xl p-4 sm:p-5 w-full max-w-md max-h-[92vh] overflow-y-auto border shadow-2xl space-y-3.5 ${theme.cardBg}`}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
+                🏮 Thĩnh Mẫu
+              </h2>
+              <button
+                type="button"
+                aria-label="Đóng Thĩnh Mẫu"
+                onClick={() => setActiveModal(null)}
+                className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setOrderTab('builder')}
+                className={`py-2 rounded-full cursor-pointer ${
+                  orderTab === 'builder'
+                    ? theme.primaryBtn
+                    : 'bg-black/35 text-slate-300'
+                }`}
+              >
+                📜 Đài Khắc Đơn
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrderTab('guide')}
+                className={`py-2 rounded-full cursor-pointer ${
+                  orderTab === 'guide'
+                    ? theme.primaryBtn
+                    : 'bg-black/35 text-slate-300'
+                }`}
+              >
+                📋 Lưu Ý & Bảng Giá
+              </button>
+            </div>
+
+            {orderTab === 'guide' ? (
+              <div className="space-y-3">
+                <div className="rounded-2xl p-3.5 bg-[#18191c] border border-white/10 space-y-2">
+                  <h3 className="font-bold text-xs uppercase tracking-wider text-[#fde68a]">
+                    LƯU Ý TRƯỚC KHI GIAO DỊCH:
+                  </h3>
+                  <GuideBlocks
+                    rawText={settings.tradeNotice}
+                    accentClass="text-[#fde68a]"
+                  />
+                </div>
+
+                <div className="rounded-2xl p-3.5 bg-[#18191c] border border-white/10 space-y-2">
+                  <h3 className="font-bold text-xs uppercase tracking-wider text-[#fde68a]">
+                    BẢNG GIÁ THAM KHẢO:
+                  </h3>
+                  <GuideBlocks
+                    rawText={settings.priceReference}
+                    accentClass="text-white"
+                  />
+                </div>
+              </div>
+            ) : mintedTicket ? (
+              <div className="space-y-3 text-xs">
+                <div className="rounded-2xl p-4 bg-[#170c16] border-2 border-[#e6be70] space-y-2 relative">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono font-bold text-[#fde68a] text-sm">
+                      THIỆP {mintedTicket.ticketId}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-red-600/25 border border-red-400 text-red-200 text-[10px] font-bold">
+                      ẤN TÍN ĐÃ ĐÓNG
+                    </span>
+                  </div>
+                  <p className="text-white">
+                    <strong>Tên / @username:</strong> {mintedTicket.client}
+                  </p>
+                  <p className="text-white">
+                    <strong>Tik / FB / Dis:</strong> {mintedTicket.contact}
+                  </p>
+                  <p className="text-sky-200">
+                    <strong>Hạng mục:</strong> {mintedTicket.serviceName} (x
+                    {mintedTicket.qty}) • {mintedTicket.vibe} •{' '}
+                    {mintedTicket.aspect}
+                  </p>
+                  {mintedTicket.codes.length > 0 && (
+                    <p className="text-[#fde68a]">
+                      <strong>Mẫu chọn:</strong> {mintedTicket.codes.join(', ')}
+                    </p>
+                  )}
+                  <p className="text-slate-200 bg-black/35 p-2.5 rounded-xl">
+                    {mintedTicket.idea}
+                  </p>
+                  <p className="text-base font-bold text-[#fde68a] pt-1">
+                    Tạm tính: ~{mintedTicket.priceDisplay}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={sendingTalisman || talismanSent}
+                  onClick={onSendFlyingTalisman}
+                  className={`w-full py-3 rounded-full font-bold cursor-pointer ${
+                    talismanSent ? 'bg-emerald-700 text-white' : theme.primaryBtn
+                  }`}
+                >
+                  {talismanSent
+                    ? '✓ Đã Gửi Tới Động Phủ Chủ Các'
+                    : '🚀 Phóng Truyền Âm Phù Gửi Thẳng Chủ Các'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onDownloadTicketPng}
+                  className="w-full py-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-[#e6be70]/40 text-[#fde68a] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Gửi / Tải Tấm Thiệp Ảnh (.PNG)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMintedTicket(null)}
+                  className="w-full py-2 text-slate-400 underline cursor-pointer"
+                >
+                  ← Chỉnh sửa lại thông tin đơn
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={onMintJadeOrder}
+                noValidate
+                className="space-y-3 text-xs"
+              >
+                {/* Mục 1: Dịch vụ */}
+                <div className="space-y-1.5">
+                  <span className="font-semibold text-[#fde68a] block">
+                    1. Dịch vụ:
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {ORDER_SERVICES.map((srv) => (
+                      <button
+                        key={srv.id}
+                        type="button"
+                        onClick={() => {
+                          setOrderService(srv.id);
+                          if (
+                            srv.id === 'edit_req' &&
+                            !ORDER_STYLES.includes(orderStyle)
+                          ) {
+                            setOrderStyle('Múa skill');
+                          } else if (
+                            srv.id === 'input_code' &&
+                            !INPUT_CODE_STYLES.includes(orderStyle)
+                          ) {
+                            setOrderStyle('Code có sẵn');
+                          }
+                        }}
+                        className={`p-2 rounded-2xl border text-center transition cursor-pointer ${
+                          orderService === srv.id
+                            ? 'bg-[#c83e4d]/35 border-[#e6be70] text-white'
+                            : 'bg-black/30 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        <div className="text-base">{srv.icon}</div>
+                        <div className="font-bold text-[11px] leading-tight mt-0.5">
+                          {srv.name}
+                        </div>
+                        <div className="text-[10px] text-[#fde68a] mt-0.5">
+                          {srv.unitLabel}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Mục 2: Hình thức */}
+                {orderService === 'edit_req' && (
+                  <div className="space-y-1.5">
+                    <span className="font-semibold text-[#fde68a] block">
+                      2. Hình thức:
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {ORDER_STYLES.map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setOrderStyle(st)}
+                          className={`py-2 px-3 rounded-xl border font-semibold transition cursor-pointer ${
+                            orderStyle === st
+                              ? 'bg-[#c83e4d]/35 border-[#e6be70] text-[#fff7e8]'
+                              : 'bg-black/30 border-white/10 text-slate-300'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {orderService === 'input_code' && (
+                  <div className="space-y-1.5">
+                    <span className="font-semibold text-[#fde68a] block">
+                      2. Hình thức:
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {INPUT_CODE_STYLES.map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setOrderStyle(st)}
+                          className={`py-2 px-3 rounded-xl border font-semibold transition cursor-pointer ${
+                            orderStyle === st
+                              ? 'bg-[#c83e4d]/35 border-[#e6be70] text-[#fff7e8]'
+                              : 'bg-black/30 border-white/10 text-slate-300'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Số lượng & Khung hình */}
+                {orderService === 'remake_skill' ? (
+                  <div>
+                    <span className="font-semibold text-[#fde68a] block mb-1.5">
+                      2. Số lượng skill:
+                    </span>
+                    <div className="flex items-center justify-between rounded-full px-3 py-1.5 bg-black/35 border border-white/15">
+                      <button
+                        type="button"
+                        aria-label="Giảm số lượng skill"
+                        onClick={() => setOrderQty((q) => Math.max(1, q - 1))}
+                        className="w-8 h-8 rounded-full bg-white/10 font-bold cursor-pointer"
+                      >
+                        -
+                      </button>
+                      <span className="font-bold text-sm">{orderQty} skill</span>
+                      <button
+                        type="button"
+                        aria-label="Tăng số lượng skill"
+                        onClick={() => setOrderQty((q) => Math.min(20, q + 1))}
+                        className="w-8 h-8 rounded-full bg-white/10 font-bold cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <span className="block text-slate-300 mb-1">Số lượng:</span>
+                      <div className="flex items-center justify-between rounded-full px-2 py-1 bg-black/35 border border-white/15">
+                        <button
+                          type="button"
+                          aria-label="Giảm số lượng"
+                          onClick={() => setOrderQty((q) => Math.max(1, q - 1))}
+                          className="w-7 h-7 rounded-full bg-white/10 font-bold cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <span className="font-bold text-sm">{orderQty}</span>
+                        <button
+                          type="button"
+                          aria-label="Tăng số lượng"
+                          onClick={() => setOrderQty((q) => Math.min(20, q + 1))}
+                          className="w-7 h-7 rounded-full bg-white/10 font-bold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-slate-300 mb-1">Khung hình:</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['9:16', '16:9', '4:3'] as const).map((asp) => (
+                          <button
+                            key={asp}
+                            type="button"
+                            onClick={() => setOrderAspect(asp)}
+                            className={`py-2 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                              orderAspect === asp
+                                ? 'bg-[#c83e4d]/40 border-[#e6be70] text-white'
+                                : 'bg-black/30 border-white/10 text-slate-300'
+                            }`}
+                          >
+                            {asp}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Đính kèm mã mẫu có sẵn */}
+                {(orderService !== 'input_code' ||
+                  orderStyle === 'Code trong trang') && (
+                  <div className="space-y-1">
+                    <span className="block text-slate-300 text-[11px]">
+                      {orderService === 'input_code' &&
+                      orderStyle === 'Code trong trang'
+                        ? 'Chọn mã Code trong trang:'
+                        : 'Đính kèm mã mẫu trên trang (tuỳ chọn):'}
+                    </span>
+                    <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                      {samples.map((s) => {
+                        const label = `${s.code} (${s.title})`;
+                        const picked = orderCodes.includes(label);
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => onToggleCodeInOrder(s)}
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-semibold whitespace-nowrap border cursor-pointer ${
+                              picked
+                                ? 'bg-[#e6be70] text-black border-[#fde68a]'
+                                : 'bg-black/35 text-slate-300 border-white/10'
+                            }`}
+                          >
+                            {s.code}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* 3 Ô BẮT BUỘC PHẢI ĐIỀN */}
+                <div className="space-y-2">
+                  <div>
+                    <label
+                      htmlFor="order-client-name"
+                      className="block text-slate-200 mb-1"
+                    >
+                      Tên / @username{' '}
+                      <span className="text-rose-400">
+                        * (bắt buộc có @username)
+                      </span>
+                    </label>
+                    <input
+                      id="order-client-name"
+                      type="text"
+                      value={orderClientName}
+                      onChange={(e) => setOrderClientName(e.target.value)}
+                      placeholder="VD: Vân / @vandiep"
+                      className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="order-client-contact"
+                      className="block text-slate-200 mb-1"
+                    >
+                      Tik / FB / Dis{' '}
+                      <span className="text-rose-400">* (bắt buộc)</span>
+                    </label>
+                    <input
+                      id="order-client-contact"
+                      type="text"
+                      value={orderClientContact}
+                      onChange={(e) => setOrderClientContact(e.target.value)}
+                      placeholder="VD: Tik @vandiep / FB link / Dis username"
+                      className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="order-music-idea"
+                      className="block text-slate-200 mb-1"
+                    >
+                      Dán link nhạc & mô tả{' '}
+                      <span className="text-rose-400">* (bắt buộc)</span>
+                    </label>
+                    <textarea
+                      id="order-music-idea"
+                      rows={2}
+                      value={orderMusicIdea}
+                      onChange={(e) => setOrderMusicIdea(e.target.value)}
+                      placeholder="Dán link nhạc (TikTok/Drive/SoundCloud...) kèm mô tả yêu cầu..."
+                      className={`w-full rounded-2xl px-3.5 py-2 text-white outline-none border resize-none ${theme.subCardBg}`}
+                    />
+                  </div>
+                </div>
+
+                {orderError && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-2xl bg-rose-950/80 border border-rose-400/50 text-rose-200 text-[11px]"
+                  >
+                    {orderError}
+                  </div>
+                )}
+
+                {/* KHỐI DƯỚI CÙNG */}
+                <div className="rounded-3xl p-3.5 bg-[#170c16]/95 border border-[#e6be70]/25 space-y-3">
+                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={orderNeedPrivacy}
+                      onChange={(e) => setOrderNeedPrivacy(e.target.checked)}
+                      className="w-4 h-4 rounded accent-[#e6be70]"
+                    />
+                    <span className="text-xs text-slate-200 leading-snug">
+                      Tài khoản &lt; 500~800 fl{' '}
+                      <strong className="text-[#f3cf8a]">
+                        (+Phí Privacy chống leak)
+                      </strong>
+                    </span>
+                  </label>
+
+                  <button
+                    type="button"
+                    aria-pressed={orderAgreedRules}
+                    onClick={() => setOrderAgreedRules((v) => !v)}
+                    className={`w-full text-left rounded-2xl p-3 border border-dashed flex items-center justify-between gap-3 cursor-pointer transition ${
+                      orderAgreedRules
+                        ? 'bg-[#2a1019] border-red-400/80'
+                        : 'bg-[#0e070e] border-slate-500/50'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <p className="font-bold text-xs text-white leading-snug">
+                        👆 Chạm vào đây để Đóng Ấn Chu Sa
+                      </p>
+                      <p className="text-[11px] text-slate-300 leading-relaxed">
+                        Chuyển khoản đủ 100% • Không cọc • Không dùng Zalopay
+                      </p>
+                    </div>
+
+                    <div
+                      className={`w-12 h-12 rounded-full border-2 flex items-center justify-center shrink-0 font-serif font-bold text-xs transition ${
+                        orderAgreedRules
+                          ? 'border-red-500 bg-red-600/30 text-red-200 shadow-[0_0_15px_rgba(239,68,68,0.55)] scale-105'
+                          : 'border-slate-600 text-slate-400'
+                      }`}
+                    >
+                      ẤN
+                    </div>
+                  </button>
+                </div>
+
+                <div className="rounded-3xl p-3.5 bg-[#170c16]/95 border border-[#e6be70]/30 flex items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-[10px] uppercase tracking-wider text-slate-400 leading-snug">
+                      TẠM TÍNH • 1~2 NGÀY
+                      <br />
+                      (NHẠC KHÓ TỐI ĐA 4 NGÀY)
+                    </p>
+                    <p className="text-2xl font-extrabold text-[#f3cf8a]">
+                      ~{currentEstimate.priceDisplay}
+                    </p>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="px-6 py-3.5 rounded-full bg-[#c9414f] hover:bg-[#d84c5a] text-white font-bold text-sm border border-[#f5b5bc]/40 shadow-[0_0_20px_rgba(201,65,79,0.55)] transition cursor-pointer shrink-0 leading-tight text-center"
+                  >
+                    🏮 Luyện
+                    <br />
+                    Ngọc Giản
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: 🦋 NƠI MUA SKILL */}
+      {activeModal === 'skillShop' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Nơi Mua Skill"
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+        >
+          <div
+            className={`rounded-3xl p-4 w-full max-w-md max-h-[92vh] overflow-y-auto border shadow-2xl space-y-3.5 ${theme.cardBg}`}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
+                  🦋 Nơi Mua Skill
+                </h2>
+                <p className="text-[11px] text-slate-300">
+                  Tuỳ chọn nhiều loại skill • Mỗi mẫu chỉ chọn tối đa 1 (1/1)
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng Nơi Mua Skill"
+                onClick={() => setActiveModal(null)}
+                className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {mintedTicket ? (
+              <div className="space-y-3 text-xs">
+                <div className="rounded-2xl p-4 bg-[#170c16] border-2 border-[#e6be70] space-y-2">
+                  <p className="font-mono font-bold text-[#fde68a] text-sm">
+                    ĐƠN SKILL {mintedTicket.ticketId}
+                  </p>
+                  <p className="text-white">
+                    <strong>Tên / @username:</strong> {mintedTicket.client}
+                  </p>
+                  <p className="text-white">
+                    <strong>Tik / FB / Dis:</strong> {mintedTicket.contact}
+                  </p>
+                  <p className="text-[#fde68a]">
+                    <strong>Các skill đã chọn ({mintedTicket.qty} mẫu):</strong>{' '}
+                    {mintedTicket.codes.join(', ')}
+                  </p>
+                  <p className="text-base font-bold text-[#fde68a]">
+                    Tạm tính: ~{mintedTicket.priceDisplay}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={sendingTalisman || talismanSent}
+                  onClick={onSendFlyingTalisman}
+                  className={`w-full py-3 rounded-full font-bold cursor-pointer ${
+                    talismanSent ? 'bg-emerald-700 text-white' : theme.primaryBtn
+                  }`}
+                >
+                  {talismanSent
+                    ? '✓ Đã Gửi Đơn Cho Chủ Các'
+                    : '🚀 Gửi Đơn Mua Skill Tới Chủ Các'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onDownloadTicketPng}
+                  className="w-full py-2.5 rounded-full bg-white/10 border border-[#e6be70]/40 text-[#fde68a] font-semibold cursor-pointer"
+                >
+                  🖼️ Tải Thiệp Đơn Skill (.PNG)
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={onMintSkillShopOrder}
+                noValidate
+                className="space-y-3 text-xs"
+              >
+                {/* Lọc loại skill */}
+                <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                  {SKILL_SHOP_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSkillShopFilter(cat)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border cursor-pointer ${
+                        skillShopFilter === cat
+                          ? theme.pillActive
+                          : 'bg-black/30 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Danh sách chọn skill (mỗi cái chỉ bật/tắt 1/1) */}
+                <div className="grid grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-0.5">
+                  {samples
+                    .filter(
+                      (s) =>
+                        !isSampleLockedForVisitor(s) &&
+                        (skillShopFilter === 'Tất cả' ||
+                          s.category === skillShopFilter)
+                    )
+                    .map((s) => {
+                      const picked = selectedSkillIds.includes(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          aria-pressed={picked}
+                          aria-label={`${picked ? 'Bỏ chọn' : 'Chọn'} ${s.code} ${s.title}`}
+                          onClick={() => onToggleUniqueSkill(s)}
+                          className={`rounded-2xl border overflow-hidden cursor-pointer transition text-left ${
+                            picked
+                              ? 'border-emerald-400 ring-2 ring-emerald-400/40'
+                              : 'border-white/10 opacity-85 hover:opacity-100'
+                          }`}
+                        >
+                          <div className="relative w-full aspect-[9/16] bg-black">
+                            <CultivationSampleViewport
+                              sample={s}
+                              videoUrl={mediaUrlsMap[s.id] || ''}
+                            />
+                            <span
+                              className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                                picked
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-black/65 text-slate-200'
+                              }`}
+                            >
+                              {picked ? '✓ 1/1' : '+ Chọn'}
+                            </span>
+                          </div>
+                          <div className="p-1.5 bg-black/50 text-center">
+                            <p className="text-[10px] font-bold text-[#fde68a] truncate">
+                              {s.code} • {s.category}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+
+                <div className="rounded-2xl p-2.5 bg-black/35 border border-white/10 flex items-center justify-between">
+                  <span className="text-slate-300">
+                    Số loại skill đã chọn:{' '}
+                    <strong className="text-[#fde68a]">
+                      {selectedSkillObjects.length}
+                    </strong>{' '}
+                    (mỗi mẫu x1)
+                  </span>
+                  <span className="font-bold text-[#fde68a]">
+                    ~{skillShopEstimateText}
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    aria-label="Tên hoặc username mua skill"
+                    value={skillClientName}
+                    onChange={(e) => setSkillClientName(e.target.value)}
+                    placeholder="Tên / @username * (bắt buộc có @username)"
+                    className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                  />
+                  <input
+                    type="text"
+                    aria-label="Liên hệ Tik FB Dis mua skill"
+                    value={skillClientContact}
+                    onChange={(e) => setSkillClientContact(e.target.value)}
+                    placeholder="Tik / FB / Dis * (bắt buộc)"
+                    className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                  />
+                  <input
+                    type="text"
+                    aria-label="Ghi chú thêm cho đơn skill"
+                    value={skillClientNote}
+                    onChange={(e) => setSkillClientNote(e.target.value)}
+                    placeholder="Ghi chú thêm (eff / keyframe...)"
+                    className={`w-full rounded-full px-3.5 py-2 text-white outline-none border ${theme.subCardBg}`}
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={skillNeedPrivacy}
+                    onChange={(e) => setSkillNeedPrivacy(e.target.checked)}
+                    className="w-4 h-4 rounded accent-[#e6be70]"
+                  />
+                  <span className="text-[11px] text-slate-200">
+                    Tài khoản &lt; 500~800 fl (+Phí Privacy chống leak)
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  aria-pressed={skillAgreedRules}
+                  onClick={() => setSkillAgreedRules((v) => !v)}
+                  className={`w-full text-left rounded-2xl p-2.5 border border-dashed flex items-center justify-between gap-2 cursor-pointer ${
+                    skillAgreedRules
+                      ? 'bg-[#2a1019] border-red-400'
+                      : 'bg-black/35 border-slate-500/50'
+                  }`}
+                >
+                  <span className="text-[11px] text-slate-200">
+                    👆 Đóng Ấn Chu Sa: Chuyển khoản đủ 100% • Không cọc • Không
+                    dùng Zalopay
+                  </span>
+                  <span
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center font-bold text-[10px] shrink-0 ${
+                      skillAgreedRules
+                        ? 'border-red-400 bg-red-600/30 text-red-200'
+                        : 'border-slate-600 text-slate-400'
+                    }`}
+                  >
+                    ẤN
+                  </span>
+                </button>
+
+                {skillError && (
+                  <p role="alert" className="text-rose-300 text-[11px]">
+                    {skillError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className={`w-full py-3 rounded-full font-bold cursor-pointer ${theme.primaryBtn}`}
+                >
+                  🦋 Chốt Thĩnh {selectedSkillObjects.length} Skill (~
+                  {skillShopEstimateText})
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 5: 🎲 KẾT QUẢ GIEO QUẺ NHẬN CODE */}
+      {activeModal === 'fortuneSlip' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quẻ Lưu Quang"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            className={`rounded-3xl p-5 w-full max-w-sm border text-center space-y-3.5 ${theme.cardBg}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
+                🎲 Quẻ Lưu Quang
+              </h3>
+              <button
+                type="button"
+                aria-label="Đóng Quẻ Lưu Quang"
+                onClick={() => setActiveModal(null)}
+                className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!fortuneSample ? (
+              <p className="text-xs text-slate-300 py-4">
+                Hiện Chủ Các chưa mở mẫu Code công khai nào trong ống xăm. Bạn
+                hãy ghé lại sau hoặc đặt Thĩnh Mẫu nhé!
+              </p>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="w-36 mx-auto aspect-[9/16] rounded-2xl overflow-hidden border border-[#e6be70]/50">
+                  <CultivationSampleViewport
+                    sample={fortuneSample}
+                    videoUrl={mediaUrlsMap[fortuneSample.id] || ''}
+                  />
+                </div>
+                <p className="font-bold text-sm text-[#fde68a]">
+                  {fortuneSample.code} • {fortuneSample.title}
+                </p>
+
+                {Array.isArray(qrUrlsMap[fortuneSample.id]) &&
+                  qrUrlsMap[fortuneSample.id].map((qr, i) => (
+                    <div
+                      key={i}
+                      className="rounded-2xl p-3 bg-black/40 border border-white/10 space-y-2"
+                    >
+                      <img
+                        src={qr.url}
+                        alt={qr.name}
+                        className="w-40 h-40 object-contain mx-auto rounded-xl bg-white p-1.5"
+                      />
+                      <a
+                        href={qr.url}
+                        download={qr.name}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/10 text-[#fde68a] font-semibold"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Tải Ảnh QR Gốc #{i + 1}</span>
+                      </a>
+                    </div>
+                  ))}
+
+                {fortuneSample.codeType === 'long_drv' &&
+                  fortuneSample.drvUrl && (
+                    <a
+                      href={fortuneSample.drvUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={`w-full py-2.5 rounded-full font-bold inline-flex items-center justify-center gap-1.5 ${theme.primaryBtn}`}
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      <span>Mở Link DRV Nhận Code</span>
+                    </a>
+                  )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 6: 🔑 NHẬP MẬT LỆNH VIP */}
+      {activeModal === 'vipPrompt' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mật Lệnh Khai Mở VIP"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={onUnlockVipSubmit}
+            className={`rounded-3xl p-5 w-full max-w-xs border text-center space-y-3.5 ${theme.cardBg}`}
+          >
+            <div className="w-12 h-12 mx-auto rounded-full bg-amber-500/20 border border-[#e6be70] flex items-center justify-center text-[#fde68a]">
+              <Lock className="w-5 h-5" />
+            </div>
+            <h3 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
+              Mật Lệnh Khai Mở VIP
+            </h3>
+            <p className="text-xs text-slate-300">
+              Nhập mật lệnh do Chủ Các cấp để xem các mẫu khoá phong ấn (🔒):
+            </p>
+            <input
+              type="text"
+              aria-label="Mật lệnh VIP"
+              value={vipInputPin}
+              onChange={(e) => setVipInputPin(e.target.value)}
+              placeholder="Nhập mật lệnh VIP..."
+              className={`w-full rounded-full px-4 py-2.5 text-xs text-center uppercase tracking-widest text-white outline-none border ${theme.subCardBg}`}
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="flex-1 py-2 rounded-full bg-white/10 text-xs text-slate-300 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="submit"
+                className={`flex-1 py-2 rounded-full text-xs font-bold cursor-pointer ${theme.primaryBtn}`}
+              >
+                Mở Khoá
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}

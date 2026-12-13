@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+@keyframes vdc-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-vdc-marquee {
+  animation: vdc-marquee 20s linear infinite;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.font-display-script {
+  font-family: 'Dancing Script', cursive;
+}
+
+.font-display-serif {
+  font-family: 'Cormorant Garamond', serif;
+}
+
+.font-body-sans {
+  font-family: 'Be Vietnam Pro', sans-serif;
+}
