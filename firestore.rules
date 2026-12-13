@@ -95,8 +95,20 @@ service cloud.firestore {
 
     function isValidPrivateSettings(data) {
       return data.keys().hasAll(['discordWebhook', 'updatedAt'])
-        && data.keys().hasOnly(['discordWebhook', 'updatedAt'])
+        && data.keys().hasOnly([
+          'discordWebhook', 'cloudinaryCloudName', 'cloudinaryUploadPreset', 'updatedAt'
+        ])
         && isSafeOptionalUrl(data.discordWebhook, 500)
+        && (!('cloudinaryCloudName' in data) || (
+          data.cloudinaryCloudName is string
+          && data.cloudinaryCloudName.size() <= 80
+          && (data.cloudinaryCloudName.size() == 0 || data.cloudinaryCloudName.matches('^[a-zA-Z0-9_\\-]+$'))
+        ))
+        && (!('cloudinaryUploadPreset' in data) || (
+          data.cloudinaryUploadPreset is string
+          && data.cloudinaryUploadPreset.size() <= 100
+          && (data.cloudinaryUploadPreset.size() == 0 || data.cloudinaryUploadPreset.matches('^[a-zA-Z0-9_\\-]+$'))
+        ))
         && data.updatedAt is timestamp;
     }
 

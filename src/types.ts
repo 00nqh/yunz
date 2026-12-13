@@ -31,6 +31,8 @@ export interface PavilionSettings {
   vipPasscode: string;
   customMp3Url: string;
   discordWebhook: string;
+  cloudinaryCloudName?: string;
+  cloudinaryUploadPreset?: string;
   socialDiscord: string;
   socialFacebook: string;
   socialTiktok: string;

@@ -76,6 +76,12 @@ import {
   sanitizeFirestoreId,
 } from './utils/firestorePayloads';
 import {
+  isCloudinaryConfigured,
+  sanitizeCloudinaryConfig,
+  selectLocalSamplesNeedingCloudSync,
+  uploadBlobToCloudinary,
+} from './utils/cloudinaryUpload';
+import {
   calculateOrderEstimate,
   calculatePollPercentages,
   calculateSkillShopEstimate,
@@ -318,6 +324,39 @@ export default function App() {
   const [detectedDuration, setDetectedDuration] = useState(3.0);
   const [pendingQrFiles, setPendingQrFiles] = useState<File[]>([]);
   const [savingSample, setSavingSample] = useState(false);
+  const [savingPoll, setSavingPoll] = useState(false);
+  const [bulkSyncing, setBulkSyncing] = useState(false);
+  const [bulkSyncProgress, setBulkSyncProgress] = useState<{
+    current: number;
+    total: number;
+    label: string;
+    synced: number;
+    failed: number;
+  } | null>(null);
+  const bulkSyncAbortRef = useRef(false);
+
+  const cloudinaryConfigured = useMemo(
+    () =>
+      isCloudinaryConfigured(
+        settings.cloudinaryCloudName,
+        settings.cloudinaryUploadPreset
+      ),
+    [settings.cloudinaryCloudName, settings.cloudinaryUploadPreset]
+  );
+
+  const localUnsyncedSamples = useMemo(
+    () => selectLocalSamplesNeedingCloudSync(samples),
+    [samples]
+  );
+
+  const hasUnsyncedPollVideos = useMemo(
+    () =>
+      Boolean(
+        (skillPoll.leftHasCustomVideo && !skillPoll.leftVideoUrl) ||
+          (skillPoll.rightHasCustomVideo && !skillPoll.rightVideoUrl)
+      ),
+    [skillPoll]
+  );
 
   const [pollTitleDraft, setPollTitleDraft] = useState(skillPoll.title);
   const [pollSubDraft] = useState(skillPoll.subtitle);
@@ -728,9 +767,22 @@ export default function App() {
     void getDoc(doc(db, 'settings', 'private'))
       .then((snap) => {
         if (!snap.exists()) return;
-        const webhook = String(snap.data().discordWebhook || '');
-        setSettings((prev) => ({ ...prev, discordWebhook: webhook }));
-        setSettingsDraft((prev) => ({ ...prev, discordWebhook: webhook }));
+        const priv = snap.data();
+        const webhook = String(priv.discordWebhook || '');
+        const cloudName = String(priv.cloudinaryCloudName || '');
+        const uploadPreset = String(priv.cloudinaryUploadPreset || '');
+        setSettings((prev) => ({
+          ...prev,
+          discordWebhook: webhook,
+          cloudinaryCloudName: cloudName,
+          cloudinaryUploadPreset: uploadPreset,
+        }));
+        setSettingsDraft((prev) => ({
+          ...prev,
+          discordWebhook: webhook,
+          cloudinaryCloudName: cloudName,
+          cloudinaryUploadPreset: uploadPreset,
+        }));
       })
       .catch((error) => {
         handleFirestoreError(error, OperationType.GET, 'settings/private');
@@ -968,18 +1020,43 @@ export default function App() {
         : 'Bản nhạc mới');
 
     let hasIdbBlob = false;
+    let uploadedAudioUrl = '';
     if (pendingTrackFile) {
       setExtractingAudio(true);
-      const pureAudioBlob = await extractPureAudioBlob(pendingTrackFile);
-      await saveMediaBlob(`music_${id}`, pureAudioBlob);
-      const liveUrl = URL.createObjectURL(pureAudioBlob);
-      setCustomTrackUrlsMap((prev) => ({ ...prev, [id]: liveUrl }));
-      setExtractingAudio(false);
-      hasIdbBlob = true;
+      try {
+        const pureAudioBlob = await extractPureAudioBlob(pendingTrackFile);
+        if (cloudinaryConfigured && isOwnerUnlocked) {
+          const uploaded = await uploadBlobToCloudinary(pureAudioBlob, {
+            cloudName: settings.cloudinaryCloudName || '',
+            uploadPreset: settings.cloudinaryUploadPreset || '',
+            resourceType: 'video',
+            fileName: `${id}.mp3`,
+            folder: 'van_diep_cac/music',
+          });
+          uploadedAudioUrl = uploaded.secureUrl;
+          hasIdbBlob = false;
+        } else {
+          await saveMediaBlob(`music_${id}`, pureAudioBlob);
+          const liveUrl = URL.createObjectURL(pureAudioBlob);
+          setCustomTrackUrlsMap((prev) => ({ ...prev, [id]: liveUrl }));
+          hasIdbBlob = true;
+        }
+      } catch (err) {
+        triggerToast(
+          `⚠️ ${
+            err instanceof Error
+              ? err.message
+              : 'Không thể tải nhạc lên Cloudinary!'
+          }`
+        );
+        return;
+      } finally {
+        setExtractingAudio(false);
+      }
     }
 
-    const cleanLink = sanitizeExternalUrl(newTrackLink, 1500);
-    if (!pendingTrackFile && !cleanLink) {
+    const cleanLink = uploadedAudioUrl || sanitizeExternalUrl(newTrackLink, 1500);
+    if (!hasIdbBlob && !cleanLink) {
       triggerToast('⚠️ Link nhạc ngoài phải bắt đầu bằng http:// hoặc https://!');
       return;
     }
@@ -988,11 +1065,11 @@ export default function App() {
       id,
       name,
       hasIdbBlob,
-      externalUrl: pendingTrackFile ? '' : cleanLink,
+      externalUrl: hasIdbBlob ? '' : cleanLink,
       isCloudSynced: false,
     };
 
-    if (!pendingTrackFile && isOwnerUnlocked) {
+    if (!hasIdbBlob && isOwnerUnlocked) {
       const payload = buildCustomTrackFirestoreFields(newRecord);
       if (payload) {
         try {
@@ -1016,7 +1093,7 @@ export default function App() {
     setTrackIndex(0);
     triggerToast(
       newRecord.isCloudSynced
-        ? `☁️ Đã lưu & đồng bộ bài "${name}" lên Góc nhạc!`
+        ? `☁️ Đã tải & đồng bộ bài "${name}" lên Góc nhạc cho mọi khách!`
         : `🎵 Đã tách & lưu nhạc "${name}" vào Góc nhạc trên máy này!`
     );
   };
@@ -1550,14 +1627,44 @@ export default function App() {
       let hasIdbVideo = existing ? Boolean(existing.hasIdbVideo) : false;
       let hasIdbThumb = existing ? Boolean(existing.hasIdbThumb) : false;
       let savedExternalVideoUrl = existing?.videoUrl || '';
+      let savedThumbUrl = existing?.thumbUrl || '';
 
       if (pendingVideoFile) {
-        await saveMediaBlob(`video_${id}`, pendingVideoFile);
-        hasIdbVideo = true;
-        savedExternalVideoUrl = '';
-        if (pendingVideoThumbBlob) {
-          await saveMediaBlob(`thumb_${id}`, pendingVideoThumbBlob);
-          hasIdbThumb = true;
+        if (cloudinaryConfigured && isOwnerUnlocked) {
+          try {
+            const uploaded = await uploadBlobToCloudinary(pendingVideoFile, {
+              cloudName: settings.cloudinaryCloudName || '',
+              uploadPreset: settings.cloudinaryUploadPreset || '',
+              resourceType: 'video',
+              fileName: `${id}.mp4`,
+              folder: 'van_diep_cac/samples',
+            });
+            savedExternalVideoUrl = uploaded.secureUrl;
+            savedThumbUrl = uploaded.posterUrl || savedThumbUrl;
+            if (existing?.hasIdbVideo) {
+              await deleteMediaBlob(`video_${id}`);
+              await deleteMediaBlob(`thumb_${id}`);
+            }
+            hasIdbVideo = false;
+            hasIdbThumb = false;
+          } catch (uploadErr) {
+            triggerToast(
+              `⚠️ ${
+                uploadErr instanceof Error
+                  ? uploadErr.message
+                  : 'Lỗi tải video lên Cloudinary!'
+              }`
+            );
+            return;
+          }
+        } else {
+          await saveMediaBlob(`video_${id}`, pendingVideoFile);
+          hasIdbVideo = true;
+          savedExternalVideoUrl = '';
+          if (pendingVideoThumbBlob) {
+            await saveMediaBlob(`thumb_${id}`, pendingVideoThumbBlob);
+            hasIdbThumb = true;
+          }
         }
       } else if (cleanExternalVideoUrl) {
         if (existing?.hasIdbVideo) {
@@ -1570,19 +1677,50 @@ export default function App() {
       }
 
       let qrKeys = existing?.qrKeys || [];
+      let uploadedQrUrls: string[] = [];
       if (pendingQrFiles.length > 0) {
-        qrKeys = [];
-        for (let i = 0; i < pendingQrFiles.length; i++) {
-          const qKey = `qr_${id}_${Date.now()}_${i}`;
-          await saveMediaBlob(qKey, pendingQrFiles[i]);
-          qrKeys.push(qKey);
+        if (
+          cloudinaryConfigured &&
+          isOwnerUnlocked &&
+          (formMode === 'skill_qr' || formMode === 'idea_qr')
+        ) {
+          try {
+            for (let i = 0; i < pendingQrFiles.length; i++) {
+              const up = await uploadBlobToCloudinary(pendingQrFiles[i], {
+                cloudName: settings.cloudinaryCloudName || '',
+                uploadPreset: settings.cloudinaryUploadPreset || '',
+                resourceType: 'image',
+                fileName: `${id}_qr_${i + 1}.png`,
+                folder: 'van_diep_cac/qr',
+              });
+              uploadedQrUrls.push(up.secureUrl);
+            }
+            qrKeys = [];
+          } catch (uploadErr) {
+            triggerToast(
+              `⚠️ ${
+                uploadErr instanceof Error
+                  ? uploadErr.message
+                  : 'Lỗi tải ảnh QR lên Cloudinary!'
+              }`
+            );
+            return;
+          }
+        } else {
+          qrKeys = [];
+          for (let i = 0; i < pendingQrFiles.length; i++) {
+            const qKey = `qr_${id}_${Date.now()}_${i}`;
+            await saveMediaBlob(qKey, pendingQrFiles[i]);
+            qrKeys.push(qKey);
+          }
         }
       }
 
+      const combinedQrUrls = [...parsedQrUrls, ...uploadedQrUrls].slice(0, 10);
       const finalQrUrls =
         formMode === 'skill_qr' || formMode === 'idea_qr'
-          ? parsedQrUrls.length > 0
-            ? parsedQrUrls
+          ? combinedQrUrls.length > 0
+            ? combinedQrUrls
             : existing?.qrUrls || []
           : [];
 
@@ -1605,7 +1743,7 @@ export default function App() {
         hasIdbVideo,
         hasIdbThumb,
         videoUrl: savedExternalVideoUrl || undefined,
-        thumbUrl: existing?.thumbUrl,
+        thumbUrl: savedThumbUrl || undefined,
         codeType: formMode,
         qrKeys: formMode === 'skill_qr' || formMode === 'idea_qr' ? qrKeys : [],
         qrUrls: finalQrUrls,
@@ -1638,6 +1776,8 @@ export default function App() {
             ? prev.map((x) => (x.id === id ? sampleRecord : x))
             : [sampleRecord, ...prev]
         );
+      } else {
+        setLocalSamples((prev) => prev.filter((x) => x.id !== id));
       }
 
       resetUploadForm();
@@ -1647,9 +1787,9 @@ export default function App() {
           ? `☁️ Đã cập nhật & đồng bộ mẫu ${code}!`
           : savedExternalVideoUrl
           ? isShowcaseSample(sampleRecord)
-            ? `☁️ Đã đăng & đồng bộ ${code} cho mọi khách!`
+            ? `☁️ Đã tải & đồng bộ ${code} lên đám mây cho mọi khách!`
             : `🎲 Đã đồng bộ ${code} vào Gieo Quẻ Code (ẩn khỏi Trưng Bày)!`
-          : `✨ Đã lưu ${code} (nhớ dán link .mp4 để khách ở máy khác xem được video!)`
+          : `✨ Đã lưu ${code} trên máy này (cài Cloudinary để tự đẩy lên mây!)`
       );
     } catch (error) {
       handleFirestoreError(
@@ -1750,120 +1890,386 @@ export default function App() {
   };
 
   const handleSavePollConfig = async (startNewRound = false) => {
-    const cleanLeftUrl = pollLeftVideoUrlDraft.trim();
-    const cleanRightUrl = pollRightVideoUrlDraft.trim();
-    if (cleanLeftUrl && !isValidExternalVideoUrl(cleanLeftUrl)) {
+    let finalLeftUrl = pollLeftVideoUrlDraft.trim();
+    let finalRightUrl = pollRightVideoUrlDraft.trim();
+    if (finalLeftUrl && !isValidExternalVideoUrl(finalLeftUrl)) {
       triggerToast('⚠️ Link video Skill 1 phải là http:// hoặc https:// hợp lệ!');
       return;
     }
-    if (cleanRightUrl && !isValidExternalVideoUrl(cleanRightUrl)) {
+    if (finalRightUrl && !isValidExternalVideoUrl(finalRightUrl)) {
       triggerToast('⚠️ Link video Skill 2 phải là http:// hoặc https:// hợp lệ!');
       return;
     }
 
-    const targetPollId = startNewRound ? `poll_${Date.now()}` : skillPoll.pollId;
+    setSavingPoll(true);
+    try {
+      const targetPollId = startNewRound ? `poll_${Date.now()}` : skillPoll.pollId;
 
-    let leftHasCustom = cleanLeftUrl ? false : skillPoll.leftHasCustomVideo;
-    let rightHasCustom = cleanRightUrl ? false : skillPoll.rightHasCustomVideo;
-    let leftHasThumb = cleanLeftUrl ? false : Boolean(skillPoll.leftHasCustomThumb);
-    let rightHasThumb = cleanRightUrl ? false : Boolean(skillPoll.rightHasCustomThumb);
+      let leftHasCustom = finalLeftUrl ? false : skillPoll.leftHasCustomVideo;
+      let rightHasCustom = finalRightUrl ? false : skillPoll.rightHasCustomVideo;
+      let leftHasThumb = finalLeftUrl ? false : Boolean(skillPoll.leftHasCustomThumb);
+      let rightHasThumb = finalRightUrl ? false : Boolean(skillPoll.rightHasCustomThumb);
 
-    if (pendingLeftPollBlob) {
-      await saveMediaBlob(`poll_left_${targetPollId}`, pendingLeftPollBlob);
-      leftHasCustom = true;
-      if (pendingLeftPollThumbBlob) {
-        await saveMediaBlob(
-          `poll_thumb_left_${targetPollId}`,
-          pendingLeftPollThumbBlob
+      const leftBlobToUpload =
+        pendingLeftPollBlob ||
+        (!finalLeftUrl && skillPoll.leftHasCustomVideo && cloudinaryConfigured
+          ? await loadMediaBlob(`poll_left_${skillPoll.pollId}`)
+          : null);
+
+      const rightBlobToUpload =
+        pendingRightPollBlob ||
+        (!finalRightUrl && skillPoll.rightHasCustomVideo && cloudinaryConfigured
+          ? await loadMediaBlob(`poll_right_${skillPoll.pollId}`)
+          : null);
+
+      if (leftBlobToUpload && cloudinaryConfigured && isOwnerUnlocked) {
+        const upLeft = await uploadBlobToCloudinary(leftBlobToUpload, {
+          cloudName: settings.cloudinaryCloudName || '',
+          uploadPreset: settings.cloudinaryUploadPreset || '',
+          resourceType: 'video',
+          fileName: `poll_left_${targetPollId}.mp4`,
+          folder: 'van_diep_cac/poll',
+        });
+        finalLeftUrl = upLeft.secureUrl;
+        leftHasCustom = false;
+        leftHasThumb = false;
+      } else if (pendingLeftPollBlob) {
+        await saveMediaBlob(`poll_left_${targetPollId}`, pendingLeftPollBlob);
+        leftHasCustom = true;
+        if (pendingLeftPollThumbBlob) {
+          await saveMediaBlob(
+            `poll_thumb_left_${targetPollId}`,
+            pendingLeftPollThumbBlob
+          );
+          leftHasThumb = true;
+        }
+      } else if (!finalLeftUrl && startNewRound && skillPoll.leftHasCustomVideo) {
+        const oldLeft = await loadMediaBlob(`poll_left_${skillPoll.pollId}`);
+        if (oldLeft) {
+          await saveMediaBlob(`poll_left_${targetPollId}`, oldLeft);
+        }
+        const oldLeftThumb = await loadMediaBlob(
+          `poll_thumb_left_${skillPoll.pollId}`
         );
-        leftHasThumb = true;
+        if (oldLeftThumb) {
+          await saveMediaBlob(`poll_thumb_left_${targetPollId}`, oldLeftThumb);
+          leftHasThumb = true;
+        }
       }
-    } else if (!cleanLeftUrl && startNewRound && skillPoll.leftHasCustomVideo) {
-      const oldLeft = await loadMediaBlob(`poll_left_${skillPoll.pollId}`);
-      if (oldLeft) {
-        await saveMediaBlob(`poll_left_${targetPollId}`, oldLeft);
-      }
-      const oldLeftThumb = await loadMediaBlob(
-        `poll_thumb_left_${skillPoll.pollId}`
-      );
-      if (oldLeftThumb) {
-        await saveMediaBlob(`poll_thumb_left_${targetPollId}`, oldLeftThumb);
-        leftHasThumb = true;
-      }
-    }
 
-    if (pendingRightPollBlob) {
-      await saveMediaBlob(`poll_right_${targetPollId}`, pendingRightPollBlob);
-      rightHasCustom = true;
-      if (pendingRightPollThumbBlob) {
-        await saveMediaBlob(
-          `poll_thumb_right_${targetPollId}`,
-          pendingRightPollThumbBlob
+      if (rightBlobToUpload && cloudinaryConfigured && isOwnerUnlocked) {
+        const upRight = await uploadBlobToCloudinary(rightBlobToUpload, {
+          cloudName: settings.cloudinaryCloudName || '',
+          uploadPreset: settings.cloudinaryUploadPreset || '',
+          resourceType: 'video',
+          fileName: `poll_right_${targetPollId}.mp4`,
+          folder: 'van_diep_cac/poll',
+        });
+        finalRightUrl = upRight.secureUrl;
+        rightHasCustom = false;
+        rightHasThumb = false;
+      } else if (pendingRightPollBlob) {
+        await saveMediaBlob(`poll_right_${targetPollId}`, pendingRightPollBlob);
+        rightHasCustom = true;
+        if (pendingRightPollThumbBlob) {
+          await saveMediaBlob(
+            `poll_thumb_right_${targetPollId}`,
+            pendingRightPollThumbBlob
+          );
+          rightHasThumb = true;
+        }
+      } else if (!finalRightUrl && startNewRound && skillPoll.rightHasCustomVideo) {
+        const oldRight = await loadMediaBlob(`poll_right_${skillPoll.pollId}`);
+        if (oldRight) {
+          await saveMediaBlob(`poll_right_${targetPollId}`, oldRight);
+        }
+        const oldRightThumb = await loadMediaBlob(
+          `poll_thumb_right_${skillPoll.pollId}`
         );
-        rightHasThumb = true;
+        if (oldRightThumb) {
+          await saveMediaBlob(`poll_thumb_right_${targetPollId}`, oldRightThumb);
+          rightHasThumb = true;
+        }
       }
-    } else if (!cleanRightUrl && startNewRound && skillPoll.rightHasCustomVideo) {
-      const oldRight = await loadMediaBlob(`poll_right_${skillPoll.pollId}`);
-      if (oldRight) {
-        await saveMediaBlob(`poll_right_${targetPollId}`, oldRight);
-      }
-      const oldRightThumb = await loadMediaBlob(
-        `poll_thumb_right_${skillPoll.pollId}`
-      );
-      if (oldRightThumb) {
-        await saveMediaBlob(`poll_thumb_right_${targetPollId}`, oldRightThumb);
-        rightHasThumb = true;
-      }
-    }
 
-    const nextPoll: SkillPoll = {
-      ...skillPoll,
-      pollId: targetPollId,
-      title: pollTitleDraft.trim() || 'Đài Tỷ Thí Skill',
-      subtitle:
-        pollSubDraft.trim() ||
-        'Chạm trực tiếp vào video bạn thích (mỗi người duy nhất 1 phiếu)',
-      leftName: pollLeftNameDraft.trim() || 'Skill A',
-      rightName: pollRightNameDraft.trim() || 'Skill B',
-      leftVotes: startNewRound ? 0 : skillPoll.leftVotes,
-      rightVotes: startNewRound ? 0 : skillPoll.rightVotes,
-      leftHasCustomVideo: leftHasCustom,
-      rightHasCustomVideo: rightHasCustom,
-      leftHasCustomThumb: leftHasThumb,
-      rightHasCustomThumb: rightHasThumb,
-      leftVideoUrl: cleanLeftUrl,
-      rightVideoUrl: cleanRightUrl,
-      leftAspect: leftPollMeta.aspect,
-      rightAspect: rightPollMeta.aspect,
-      leftDuration: leftPollMeta.duration,
-      rightDuration: rightPollMeta.duration,
-    };
+      const nextPoll: SkillPoll = {
+        ...skillPoll,
+        pollId: targetPollId,
+        title: pollTitleDraft.trim() || 'Đài Tỷ Thí Skill',
+        subtitle:
+          pollSubDraft.trim() ||
+          'Chạm trực tiếp vào video bạn thích (mỗi người duy nhất 1 phiếu)',
+        leftName: pollLeftNameDraft.trim() || 'Skill A',
+        rightName: pollRightNameDraft.trim() || 'Skill B',
+        leftVotes: startNewRound ? 0 : skillPoll.leftVotes,
+        rightVotes: startNewRound ? 0 : skillPoll.rightVotes,
+        leftHasCustomVideo: leftHasCustom,
+        rightHasCustomVideo: rightHasCustom,
+        leftHasCustomThumb: leftHasThumb,
+        rightHasCustomThumb: rightHasThumb,
+        leftVideoUrl: finalLeftUrl,
+        rightVideoUrl: finalRightUrl,
+        leftAspect: leftPollMeta.aspect,
+        rightAspect: rightPollMeta.aspect,
+        leftDuration: leftPollMeta.duration,
+        rightDuration: rightPollMeta.duration,
+      };
 
-    if (isOwnerUnlocked) {
-      try {
+      if (isOwnerUnlocked) {
         await setDoc(doc(db, 'polls', 'active'), {
           ...buildPollFirestoreFields(nextPoll),
           updatedAt: serverTimestamp(),
         });
-      } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, 'polls/active');
       }
+
+      setSkillPoll(nextPoll);
+      setPollLeftVideoUrlDraft(finalLeftUrl);
+      setPollRightVideoUrlDraft(finalRightUrl);
+      safeRevokeObjectUrl(leftPollPreviewUrl);
+      safeRevokeObjectUrl(rightPollPreviewUrl);
+      setLeftPollPreviewUrl('');
+      setRightPollPreviewUrl('');
+      setPendingLeftPollBlob(null);
+      setPendingRightPollBlob(null);
+      setPendingLeftPollThumbBlob(null);
+      setPendingRightPollThumbBlob(null);
+      triggerToast(
+        startNewRound
+          ? '⚔️ Đã tải video & mở kỳ Bình Chọn Skill mới!'
+          : '☁️ Đã tải video & đồng bộ Đài Bình Chọn Skill!'
+      );
+    } catch (error) {
+      triggerToast(
+        `⚠️ ${
+          error instanceof Error
+            ? error.message
+            : 'Không thể lưu Đài Bình Chọn Skill!'
+        }`
+      );
+    } finally {
+      setSavingPoll(false);
+    }
+  };
+
+  const handleCancelBulkCloudSync = () => {
+    bulkSyncAbortRef.current = true;
+    triggerToast('⏸ Đang tạm dừng sau khi hoàn tất mẫu hiện tại...');
+  };
+
+  const handleStartBulkCloudSync = async () => {
+    if (!isOwnerUnlocked) {
+      triggerToast('⚠️ Vui lòng đăng nhập Google Chủ Các trước!');
+      return;
+    }
+    if (!cloudinaryConfigured) {
+      setStudioTab('settings');
+      triggerToast('⚠️ Hãy điền Cloud Name & Upload Preset Cloudinary trước!');
+      return;
     }
 
-    setSkillPoll(nextPoll);
-    safeRevokeObjectUrl(leftPollPreviewUrl);
-    safeRevokeObjectUrl(rightPollPreviewUrl);
-    setLeftPollPreviewUrl('');
-    setRightPollPreviewUrl('');
-    setPendingLeftPollBlob(null);
-    setPendingRightPollBlob(null);
-    setPendingLeftPollThumbBlob(null);
-    setPendingRightPollThumbBlob(null);
-    triggerToast(
-      startNewRound
-        ? '⚔️ Đã mở & đồng bộ kỳ Bình Chọn Skill mới!'
-        : '☁️ Đã lưu & đồng bộ Đài Bình Chọn Skill!'
-    );
+    const targets = [...localUnsyncedSamples];
+    const syncPollToo = hasUnsyncedPollVideos;
+    const totalTasks = targets.length + (syncPollToo ? 1 : 0);
+    if (totalTasks === 0) {
+      triggerToast('☁️ Toàn bộ mẫu và video Vote Skill đã đồng bộ lên đám mây!');
+      return;
+    }
+
+    bulkSyncAbortRef.current = false;
+    setBulkSyncing(true);
+    let syncedCount = 0;
+    let failedCount = 0;
+    let lastErrorMessage = '';
+    const cloudName = settings.cloudinaryCloudName || '';
+    const uploadPreset = settings.cloudinaryUploadPreset || '';
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (bulkSyncAbortRef.current) break;
+        const item = targets[i];
+        setBulkSyncProgress({
+          current: i + 1,
+          total: totalTasks,
+          label: `Đang đẩy ${item.code} • ${item.title}`,
+          synced: syncedCount,
+          failed: failedCount,
+        });
+
+        try {
+          let videoUrl = item.videoUrl || '';
+          let thumbUrl = item.thumbUrl || '';
+          let qrUrls = Array.isArray(item.qrUrls) ? [...item.qrUrls] : [];
+
+          if (item.hasIdbVideo && !videoUrl) {
+            const videoBlob = await loadMediaBlob(`video_${item.id}`);
+            if (videoBlob) {
+              const up = await uploadBlobToCloudinary(videoBlob, {
+                cloudName,
+                uploadPreset,
+                resourceType: 'video',
+                fileName: `${item.id}.mp4`,
+                folder: 'van_diep_cac/samples',
+              });
+              videoUrl = up.secureUrl;
+              if (up.posterUrl) thumbUrl = up.posterUrl;
+            }
+          }
+
+          if (
+            (item.codeType === 'skill_qr' || item.codeType === 'idea_qr') &&
+            Array.isArray(item.qrKeys) &&
+            item.qrKeys.length > 0 &&
+            qrUrls.length === 0
+          ) {
+            for (let qIdx = 0; qIdx < item.qrKeys.length; qIdx++) {
+              const qrBlob = await loadMediaBlob(item.qrKeys[qIdx]);
+              if (qrBlob) {
+                const upQr = await uploadBlobToCloudinary(qrBlob, {
+                  cloudName,
+                  uploadPreset,
+                  resourceType: 'image',
+                  fileName: `${item.id}_qr_${qIdx + 1}.png`,
+                  folder: 'van_diep_cac/qr',
+                });
+                qrUrls.push(upQr.secureUrl);
+              }
+            }
+          }
+
+          const syncedSample: SampleItem = {
+            ...item,
+            videoUrl: videoUrl || undefined,
+            thumbUrl: thumbUrl || undefined,
+            qrUrls,
+            hasIdbVideo: false,
+            hasIdbThumb: false,
+            qrKeys: [],
+            isCloudSynced: true,
+          };
+
+          const safeId = sanitizeFirestoreId(item.id, 'sample');
+          const fields = buildSampleFirestoreFields({
+            ...syncedSample,
+            id: safeId,
+          });
+          const docRef = doc(db, 'samples', safeId);
+          if (item.isCloudSynced) {
+            await updateDoc(docRef, {
+              ...fields,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(docRef, {
+              ...fields,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          if (videoUrl) {
+            await deleteMediaBlob(`video_${item.id}`);
+            await deleteMediaBlob(`thumb_${item.id}`);
+          }
+          if (qrUrls.length > 0 && Array.isArray(item.qrKeys)) {
+            for (const qk of item.qrKeys) {
+              await deleteMediaBlob(qk);
+            }
+          }
+
+          setLocalSamples((prev) => prev.filter((x) => x.id !== item.id));
+          syncedCount += 1;
+        } catch (itemErr) {
+          failedCount += 1;
+          lastErrorMessage =
+            itemErr instanceof Error ? itemErr.message : String(itemErr);
+          if (
+            lastErrorMessage.includes('Unsigned') ||
+            lastErrorMessage.includes('Cloud Name') ||
+            lastErrorMessage.includes('Upload Preset')
+          ) {
+            break;
+          }
+        }
+      }
+
+      if (syncPollToo && !bulkSyncAbortRef.current && !lastErrorMessage) {
+        setBulkSyncProgress({
+          current: totalTasks,
+          total: totalTasks,
+          label: 'Đang đẩy video Đài Bình Chọn Skill...',
+          synced: syncedCount,
+          failed: failedCount,
+        });
+        try {
+          let leftUrl = skillPoll.leftVideoUrl || '';
+          let rightUrl = skillPoll.rightVideoUrl || '';
+          if (skillPoll.leftHasCustomVideo && !leftUrl) {
+            const lb = await loadMediaBlob(`poll_left_${skillPoll.pollId}`);
+            if (lb) {
+              const upL = await uploadBlobToCloudinary(lb, {
+                cloudName,
+                uploadPreset,
+                resourceType: 'video',
+                fileName: `poll_left_${skillPoll.pollId}.mp4`,
+                folder: 'van_diep_cac/poll',
+              });
+              leftUrl = upL.secureUrl;
+            }
+          }
+          if (skillPoll.rightHasCustomVideo && !rightUrl) {
+            const rb = await loadMediaBlob(`poll_right_${skillPoll.pollId}`);
+            if (rb) {
+              const upR = await uploadBlobToCloudinary(rb, {
+                cloudName,
+                uploadPreset,
+                resourceType: 'video',
+                fileName: `poll_right_${skillPoll.pollId}.mp4`,
+                folder: 'van_diep_cac/poll',
+              });
+              rightUrl = upR.secureUrl;
+            }
+          }
+          const nextPoll: SkillPoll = {
+            ...skillPoll,
+            leftVideoUrl: leftUrl,
+            rightVideoUrl: rightUrl,
+            leftHasCustomVideo: !leftUrl && skillPoll.leftHasCustomVideo,
+            rightHasCustomVideo: !rightUrl && skillPoll.rightHasCustomVideo,
+          };
+          await setDoc(doc(db, 'polls', 'active'), {
+            ...buildPollFirestoreFields(nextPoll),
+            updatedAt: serverTimestamp(),
+          });
+          setSkillPoll(nextPoll);
+          setPollLeftVideoUrlDraft(leftUrl);
+          setPollRightVideoUrlDraft(rightUrl);
+          syncedCount += 1;
+        } catch (pollErr) {
+          failedCount += 1;
+          lastErrorMessage =
+            pollErr instanceof Error ? pollErr.message : String(pollErr);
+        }
+      }
+    } finally {
+      setBulkSyncing(false);
+      setBulkSyncProgress(null);
+    }
+
+    if (lastErrorMessage && syncedCount === 0) {
+      triggerToast(`⚠️ ${lastErrorMessage}`);
+    } else if (bulkSyncAbortRef.current) {
+      triggerToast(
+        `⏸ Đã tạm dừng — đã đồng bộ ${syncedCount}/${totalTasks} mục lên đám mây!`
+      );
+    } else if (failedCount > 0) {
+      triggerToast(
+        `☁️ Đã đồng bộ ${syncedCount}/${totalTasks} mục (${failedCount} mục lỗi, bấm thử lại để đẩy nốt).`
+      );
+    } else {
+      triggerToast(
+        `🎉 Hoàn tất! Đã đồng bộ toàn bộ ${syncedCount} mục lên đám mây cho tất cả khách!`
+      );
+    }
   };
 
   const handleSaveSystemSettings = async (e: React.FormEvent) => {
@@ -1874,22 +2280,54 @@ export default function App() {
       return;
     }
 
+    const rawCloud = (settingsDraft.cloudinaryCloudName || '').trim();
+    const rawPreset = (settingsDraft.cloudinaryUploadPreset || '').trim();
+    const sanitizedCloud = sanitizeCloudinaryConfig(rawCloud, rawPreset);
+    if (rawCloud && !sanitizedCloud.cloudName) {
+      triggerToast(
+        '⚠️ Cloud Name chỉ gồm chữ, số, gạch ngang/dưới (không dán cả link URL)!'
+      );
+      return;
+    }
+    if (rawPreset && !sanitizedCloud.uploadPreset) {
+      triggerToast(
+        '⚠️ Upload Preset chỉ gồm chữ, số, gạch ngang/dưới (không chứa khoảng trắng)!'
+      );
+      return;
+    }
+
+    const nextSettings: PavilionSettings = {
+      ...settingsDraft,
+      discordWebhook: cleanWebhook,
+      cloudinaryCloudName: sanitizedCloud.cloudName,
+      cloudinaryUploadPreset: sanitizedCloud.uploadPreset,
+    };
+
     if (isOwnerUnlocked) {
       try {
         await setDoc(doc(db, 'settings', 'pavilion'), {
-          ...buildPavilionSettingsFields(settingsDraft, hideDefaultTracks),
+          ...buildPavilionSettingsFields(nextSettings, hideDefaultTracks),
           updatedAt: serverTimestamp(),
         });
         await setDoc(doc(db, 'settings', 'private'), {
-          ...buildPrivateSettingsFields(cleanWebhook),
+          ...buildPrivateSettingsFields(
+            cleanWebhook,
+            sanitizedCloud.cloudName,
+            sanitizedCloud.uploadPreset
+          ),
           updatedAt: serverTimestamp(),
         });
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, 'settings/pavilion');
       }
     }
-    setSettings(settingsDraft);
-    triggerToast('☁️ Đã lưu & đồng bộ toàn bộ tuỳ chỉnh Động Phủ!');
+    setSettings(nextSettings);
+    setSettingsDraft(nextSettings);
+    triggerToast(
+      sanitizedCloud.cloudName && sanitizedCloud.uploadPreset
+        ? '☁️ Đã lưu tuỳ chỉnh & kết nối Kho Video Cloudinary!'
+        : '☁️ Đã lưu & đồng bộ toàn bộ tuỳ chỉnh Động Phủ!'
+    );
   };
 
   const handleToggleHideDefaultTracks = async (checked: boolean) => {
@@ -2851,6 +3289,16 @@ export default function App() {
             onDeleteOrder={(ord) => {
               void handleDeleteOrder(ord);
             }}
+            cloudinaryConfigured={cloudinaryConfigured}
+            localUnsyncedCount={localUnsyncedSamples.length}
+            hasUnsyncedPollVideos={hasUnsyncedPollVideos}
+            bulkSyncing={bulkSyncing}
+            bulkSyncProgress={bulkSyncProgress}
+            onStartBulkCloudSync={() => {
+              void handleStartBulkCloudSync();
+            }}
+            onCancelBulkCloudSync={handleCancelBulkCloudSync}
+            savingPoll={savingPoll}
             settingsDraft={settingsDraft}
             setSettingsDraft={setSettingsDraft}
             onSaveSystemSettings={handleSaveSystemSettings}

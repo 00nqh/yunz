@@ -104,6 +104,22 @@ export interface AdminModalsProps {
   ordersInbox: OrderTicket[];
   onDeleteOrder: (order: OrderTicket) => void;
 
+  // Cloudinary auto-upload & bulk migration
+  cloudinaryConfigured: boolean;
+  localUnsyncedCount: number;
+  hasUnsyncedPollVideos: boolean;
+  bulkSyncing: boolean;
+  bulkSyncProgress: {
+    current: number;
+    total: number;
+    label: string;
+    synced: number;
+    failed: number;
+  } | null;
+  onStartBulkCloudSync: () => void;
+  onCancelBulkCloudSync: () => void;
+  savingPoll: boolean;
+
   // Settings
   settingsDraft: PavilionSettings;
   setSettingsDraft: React.Dispatch<React.SetStateAction<PavilionSettings>>;
@@ -184,6 +200,14 @@ export function AdminModals({
   onDeleteCustomTrack,
   ordersInbox,
   onDeleteOrder,
+  cloudinaryConfigured,
+  localUnsyncedCount,
+  hasUnsyncedPollVideos,
+  bulkSyncing,
+  bulkSyncProgress,
+  onStartBulkCloudSync,
+  onCancelBulkCloudSync,
+  savingPoll,
   settingsDraft,
   setSettingsDraft,
   onSaveSystemSettings,
@@ -354,11 +378,14 @@ export function AdminModals({
                 <label className="block rounded-2xl border-2 border-dashed border-[#e6be70]/50 bg-black/30 p-3.5 text-center cursor-pointer hover:bg-black/45 transition">
                   <Upload className="w-5 h-5 mx-auto text-[#e6be70] mb-1" />
                   <span className="font-semibold text-[#fff7e8] block">
-                    Hoặc chọn video mẫu (1~5s) từ Album thiết bị
+                    {cloudinaryConfigured
+                      ? '☁️ Chọn video mẫu (1~5s) từ Album — Tự động đẩy lên mây'
+                      : 'Hoặc chọn video mẫu (1~5s) từ Album thiết bị'}
                   </span>
                   <span className="text-[10px] text-slate-400">
-                    Lưu Blob nhẹ máy trong trình duyệt này (để khách ở máy khác
-                    xem được video, hãy dùng ô dán link .mp4 ở trên)
+                    {cloudinaryConfigured
+                      ? 'Đã kết nối Cloudinary: chọn video xong bấm Đăng là tự động đồng bộ cho tất cả khách'
+                      : 'Chưa cài Cloudinary (tab Tuỳ Chỉnh): tệp chọn từ máy chỉ hiện cục bộ trên thiết bị này'}
                   </span>
                   <input
                     type="file"
@@ -595,6 +622,81 @@ export function AdminModals({
             {/* TAB 2: KHO MẪU */}
             {studioTab === 'manage' && (
               <div className="space-y-3 text-xs">
+                {(localUnsyncedCount > 0 || hasUnsyncedPollVideos || bulkSyncing) && (
+                  <div className="rounded-2xl p-3 bg-emerald-950/55 border border-emerald-400/40 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <p className="font-bold text-emerald-200">
+                          ☁️ Đồng Bộ Video Cũ Lên Đám Mây
+                        </p>
+                        <p className="text-[11px] text-slate-200 leading-relaxed">
+                          {cloudinaryConfigured
+                            ? `Có ${localUnsyncedCount} mẫu cũ${
+                                hasUnsyncedPollVideos ? ' và video Vote Skill' : ''
+                              } đang nằm trên máy này. Bấm 1 nút để tự động tải lên Cloudinary & hiện cho tất cả mọi người.`
+                            : `Có ${localUnsyncedCount} mẫu cũ${
+                                hasUnsyncedPollVideos ? ' và video Vote Skill' : ''
+                              } đang nằm trên máy này. Cài Cloudinary miễn phí trong tab Tuỳ Chỉnh để đẩy toàn bộ lên mây bằng 1 nút bấm.`}
+                        </p>
+                      </div>
+                    </div>
+
+                    {bulkSyncProgress && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] text-emerald-200">
+                          <span className="truncate">{bulkSyncProgress.label}</span>
+                          <span className="shrink-0 font-mono">
+                            {bulkSyncProgress.current}/{bulkSyncProgress.total}
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-black/50 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-400 transition-all duration-300"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (bulkSyncProgress.current /
+                                    Math.max(1, bulkSyncProgress.total)) *
+                                    100
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {!cloudinaryConfigured ? (
+                      <button
+                        type="button"
+                        onClick={() => setStudioTab('settings')}
+                        className={`w-full py-2 rounded-full font-bold cursor-pointer ${theme.primaryBtn}`}
+                      >
+                        ⚙️ Mở Cài Đặt Cloudinary Miễn Phí
+                      </button>
+                    ) : bulkSyncing ? (
+                      <button
+                        type="button"
+                        onClick={onCancelBulkCloudSync}
+                        className="w-full py-2 rounded-full bg-amber-600/80 text-white font-bold cursor-pointer"
+                      >
+                        ⏸ Tạm Dừng (Các mẫu đã xong vẫn được giữ nguyên)
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={onStartBulkCloudSync}
+                        className="w-full py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                      >
+                        ☁️ Tự Động Đẩy Toàn Bộ (
+                        {localUnsyncedCount + (hasUnsyncedPollVideos ? 1 : 0)}) Lên
+                        Đám Mây
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="rounded-2xl p-3 bg-rose-950/50 border border-rose-400/35 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-rose-100">
                     Xoá nhanh các mẫu Demo mặc định:
@@ -787,18 +889,24 @@ export function AdminModals({
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <button
                     type="button"
+                    disabled={savingPoll}
                     onClick={() => onSavePollConfig(false)}
-                    className="py-2.5 rounded-full bg-white/10 hover:bg-white/20 font-semibold text-white cursor-pointer"
+                    className="py-2.5 rounded-full bg-white/10 hover:bg-white/20 font-semibold text-white cursor-pointer disabled:opacity-50"
                   >
-                    Lưu Giữ Số Phiếu
+                    {savingPoll ? '⏳ Đang tải lên...' : 'Lưu Giữ Số Phiếu'}
                   </button>
                   <button
                     type="button"
+                    disabled={savingPoll}
                     onClick={() => onSavePollConfig(true)}
-                    className={`py-2.5 rounded-full font-bold flex items-center justify-center gap-1 cursor-pointer ${theme.primaryBtn}`}
+                    className={`py-2.5 rounded-full font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${theme.primaryBtn}`}
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Mở Kỳ Vote Mới (0-0)</span>
+                    <span>
+                      {savingPoll
+                        ? 'Đang đồng bộ...'
+                        : 'Mở Kỳ Vote Mới (0-0)'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -982,6 +1090,68 @@ export function AdminModals({
                 onSubmit={onSaveSystemSettings}
                 className="space-y-2.5 text-xs"
               >
+                <div className="rounded-2xl p-3 bg-emerald-950/45 border border-emerald-400/40 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-200">
+                      ☁️ Kho Video Đám Mây (Cloudinary Miễn Phí)
+                    </span>
+                    {cloudinaryConfigured && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 font-semibold">
+                        ✓ Đã kết nối
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Điền 2 ô này 1 lần duy nhất để chọn video từ Album iPhone là
+                    tự động tải lên mây (không cần dán link tay) và bật nút đẩy
+                    toàn bộ mẫu cũ lên mây.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor="admin-cloudinary-cloud"
+                        className="block text-emerald-100 mb-1"
+                      >
+                        Cloud Name:
+                      </label>
+                      <input
+                        id="admin-cloudinary-cloud"
+                        type="text"
+                        value={settingsDraft.cloudinaryCloudName || ''}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            cloudinaryCloudName: e.target.value,
+                          }))
+                        }
+                        placeholder="VD: dxyz123abc"
+                        className="w-full rounded-full px-3 py-1.5 bg-black/45 text-white border border-emerald-400/30 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="admin-cloudinary-preset"
+                        className="block text-emerald-100 mb-1"
+                      >
+                        Upload Preset (Unsigned):
+                      </label>
+                      <input
+                        id="admin-cloudinary-preset"
+                        type="text"
+                        value={settingsDraft.cloudinaryUploadPreset || ''}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            cloudinaryUploadPreset: e.target.value,
+                          }))
+                        }
+                        placeholder="VD: van_diep_cac"
+                        className="w-full rounded-full px-3 py-1.5 bg-black/45 text-white border border-emerald-400/30 outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label

@@ -32,10 +32,12 @@
     },
     "PavilionPrivateSettings": {
       "title": "PavilionPrivateSettings",
-      "description": "Admin-only private settings such as Discord webhook URLs.",
+      "description": "Admin-only private settings such as Discord webhook URLs and Cloudinary unsigned upload configuration.",
       "type": "object",
       "properties": {
         "discordWebhook": { "type": "string", "maxLength": 500 },
+        "cloudinaryCloudName": { "type": "string", "maxLength": 80 },
+        "cloudinaryUploadPreset": { "type": "string", "maxLength": 100 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["discordWebhook", "updatedAt"]

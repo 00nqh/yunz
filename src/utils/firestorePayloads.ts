@@ -171,9 +171,25 @@ export function buildPavilionSettingsFields(
   };
 }
 
-export function buildPrivateSettingsFields(discordWebhook: string) {
+export function sanitizeCloudinaryToken(
+  raw: string | undefined,
+  maxLen: number
+): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  if (!FIRESTORE_ID_REGEX.test(clean)) return '';
+  return clean.slice(0, maxLen);
+}
+
+export function buildPrivateSettingsFields(
+  discordWebhook: string,
+  cloudinaryCloudName?: string,
+  cloudinaryUploadPreset?: string
+) {
   return {
     discordWebhook: sanitizeExternalUrl(discordWebhook, 500),
+    cloudinaryCloudName: sanitizeCloudinaryToken(cloudinaryCloudName, 80),
+    cloudinaryUploadPreset: sanitizeCloudinaryToken(cloudinaryUploadPreset, 100),
   };
 }
 
