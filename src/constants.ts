@@ -34,9 +34,10 @@ export const SKILL_SHOP_CATEGORIES: readonly string[] = [
 ];
 
 export const SAMPLE_CATEGORIES: readonly string[] = [
-  'Intro',
   'Skill',
+  'Intro',
   'Màu',
+  'Code',
 ];
 
 export const ORDER_SERVICES: readonly OrderServiceOption[] = [

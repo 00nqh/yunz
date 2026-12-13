@@ -8,6 +8,7 @@ import {
   filterSamples,
   getBackdropParticleCount,
   hashSecretPin,
+  isShowcaseSample,
   isValidExternalVideoUrl,
   lookupOrders,
   normalizeSettings,
@@ -179,8 +180,48 @@ test('parseGuideBlocks and lookupOrders and normalizeSettings behave determinist
   assert.equal(lookupOrders(orders, 'unknown').length, 0);
 });
 
-test('SAMPLE_CATEGORIES only contains Intro, Skill, and Màu', () => {
-  assert.deepEqual([...SAMPLE_CATEGORIES], ['Intro', 'Skill', 'Màu']);
+test('SAMPLE_CATEGORIES contains exactly Skill, Intro, Màu, and Code', () => {
+  assert.deepEqual([...SAMPLE_CATEGORIES], ['Skill', 'Intro', 'Màu', 'Code']);
+});
+
+test('isShowcaseSample and filterSamples exclude non-showcase code videos from showcase grid', () => {
+  const codeOnlyQr = {
+    ...INITIAL_DEMO_SAMPLES[0],
+    id: 'code_qr_1',
+    code: '#S99',
+    title: 'Code QR Gieo Quẻ',
+    category: 'Code',
+    codeType: 'skill_qr' as const,
+  };
+  const codeOnlyDrv = {
+    ...INITIAL_DEMO_SAMPLES[0],
+    id: 'code_drv_1',
+    code: '#S98',
+    title: 'ID Nhạc Dài',
+    category: 'Code',
+    codeType: 'long_drv' as const,
+  };
+  const showcaseCode = {
+    ...INITIAL_DEMO_SAMPLES[0],
+    id: 'showcase_code_1',
+    code: '#S97',
+    title: 'Mẫu Trưng Bày Mới',
+    category: 'Intro',
+    codeType: 'none' as const,
+  };
+
+  assert.equal(isShowcaseSample(codeOnlyQr), false);
+  assert.equal(isShowcaseSample(codeOnlyDrv), false);
+  assert.equal(isShowcaseSample(showcaseCode), true);
+  assert.equal(isShowcaseSample(INITIAL_DEMO_SAMPLES[5]), true); // vip_locked
+
+  const combined = [codeOnlyQr, codeOnlyDrv, showcaseCode, ...INITIAL_DEMO_SAMPLES];
+  const visible = filterSamples(combined, 'Tất cả', '');
+  assert.equal(visible.length, INITIAL_DEMO_SAMPLES.length + 1);
+  assert.equal(visible.some((s) => s.id === 'code_qr_1'), false);
+  assert.equal(visible.some((s) => s.id === 'code_drv_1'), false);
+  assert.equal(visible.some((s) => s.id === 'showcase_code_1'), true);
+  assert.equal(filterSamples(combined, 'Tất cả', '#s99').length, 0);
 });
 
 test('paginateSamples limits visible items to 6 per page and computes remaining count', () => {

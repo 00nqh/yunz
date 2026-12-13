@@ -40,6 +40,7 @@ import {
   calculateSkillShopEstimate,
   filterSamples,
   hashSecretPin,
+  isShowcaseSample,
   isValidExternalVideoUrl,
   lookupOrders,
   normalizeSettings,
@@ -1091,7 +1092,11 @@ export default function App() {
     resetUploadForm();
     setStudioTab('manage');
     triggerToast(
-      existing ? `✓ Đã cập nhật mẫu ${code}!` : `✨ Đã đăng mẫu mới ${code}!`
+      existing
+        ? `✓ Đã cập nhật mẫu ${code}!`
+        : isShowcaseSample(sampleRecord)
+        ? `✨ Đã đăng mẫu mới ${code} lên Tàng Ảnh!`
+        : `🎲 Đã lưu ${code} vào Gieo Quẻ Code (ẩn khỏi Trưng Bày)!`
     );
   };
 
@@ -1273,7 +1278,10 @@ export default function App() {
   );
 
   const rankedByLikes = useMemo(
-    () => [...samples].sort((a, b) => (b.likes || 0) - (a.likes || 0)),
+    () =>
+      samples
+        .filter(isShowcaseSample)
+        .sort((a, b) => (b.likes || 0) - (a.likes || 0)),
     [samples]
   );
 

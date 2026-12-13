@@ -7,7 +7,7 @@ import {
   SHOWCASE_PAGE_SIZE,
   SKILL_SHOP_CATEGORIES,
 } from '../constants';
-import { paginateSamples } from '../utils/logic';
+import { isShowcaseSample, paginateSamples } from '../utils/logic';
 import type {
   ActiveModalType,
   AspectRatioOption,
@@ -195,6 +195,7 @@ export function PublicModals({
     () =>
       samples.filter(
         (s) =>
+          isShowcaseSample(s) &&
           !isSampleLockedForVisitor(s) &&
           (skillShopFilter === 'Tất cả' || s.category === skillShopFilter)
       ),
@@ -242,7 +243,12 @@ export function PublicModals({
 
             <div className="grid grid-cols-3 gap-2">
               {samples
-                .filter((s) => s.isNew && !isSampleLockedForVisitor(s))
+                .filter(
+                  (s) =>
+                    s.isNew &&
+                    isShowcaseSample(s) &&
+                    !isSampleLockedForVisitor(s)
+                )
                 .slice(0, 3)
                 .map((s) => (
                   <button

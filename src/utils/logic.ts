@@ -140,6 +140,11 @@ export function calculatePollPercentages(
   return { total, leftPercent, rightPercent };
 }
 
+export function isShowcaseSample(sample: SampleItem): boolean {
+  const mode = sample.codeType || (sample.locked ? 'vip_locked' : 'none');
+  return mode === 'none' || mode === 'vip_locked';
+}
+
 export function filterSamples(
   samples: SampleItem[],
   activeTag: string,
@@ -147,6 +152,7 @@ export function filterSamples(
 ): SampleItem[] {
   const q = searchQuery.trim().toLowerCase();
   return samples.filter((s) => {
+    if (!isShowcaseSample(s)) return false;
     if (activeTag === '🌟 Mới ra lò' && !s.isNew) return false;
     if (activeTag === '🔒' && !s.locked) return false;
     if (
