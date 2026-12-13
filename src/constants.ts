@@ -31,12 +31,9 @@ export const SKILL_SHOP_CATEGORIES: readonly string[] = [
 ];
 
 export const SAMPLE_CATEGORIES: readonly string[] = [
-  'Múa skill',
-  'Múa text',
-  'Múa ảnh',
-  'Chỉ text',
-  'Velocity',
-  'Coloring',
+  'Intro',
+  'Skill',
+  'Màu',
 ];
 
 export const ORDER_SERVICES: readonly OrderServiceOption[] = [

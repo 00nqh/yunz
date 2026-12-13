@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INITIAL_DEMO_SAMPLES } from '../constants';
+import { INITIAL_DEMO_SAMPLES, SAMPLE_CATEGORIES } from '../constants';
 import {
   calculateOrderEstimate,
   calculatePollPercentages,
@@ -173,4 +173,8 @@ test('parseGuideBlocks and lookupOrders and normalizeSettings behave determinist
   assert.equal(lookupOrders(orders, '@vandiep').length, 1);
   assert.equal(lookupOrders(orders, '#ng-1024').length, 1);
   assert.equal(lookupOrders(orders, 'unknown').length, 0);
+});
+
+test('SAMPLE_CATEGORIES only contains Intro, Skill, and Màu', () => {
+  assert.deepEqual([...SAMPLE_CATEGORIES], ['Intro', 'Skill', 'Màu']);
 });

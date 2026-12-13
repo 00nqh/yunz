@@ -13,6 +13,7 @@ import {
   INITIAL_DEMO_SAMPLES,
   INITIAL_GUEST_NOTES,
   MELODY_TRACKS,
+  SAMPLE_CATEGORIES,
   getThemeConfig,
 } from './constants';
 import type {
@@ -193,7 +194,7 @@ export default function App() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formTitle, setFormTitle] = useState('');
-  const [formCategory, setFormCategory] = useState('Múa skill');
+  const [formCategory, setFormCategory] = useState<string>(SAMPLE_CATEGORIES[0]);
   const [formAspect, setFormAspect] = useState<AspectRatioOption>('9:16');
   const [formSoftware, setFormSoftware] = useState('After Effects • 60fps');
   const [formDesc, setFormDesc] = useState('');
@@ -921,7 +922,7 @@ export default function App() {
   const resetUploadForm = () => {
     setEditingId(null);
     setFormTitle('');
-    setFormCategory('Múa skill');
+    setFormCategory(SAMPLE_CATEGORIES[0]);
     setFormAspect('9:16');
     setFormSoftware('After Effects • 60fps');
     setFormDesc('');
@@ -1025,7 +1026,11 @@ export default function App() {
   const handleStartEditSample = (s: SampleItem) => {
     setEditingId(s.id);
     setFormTitle(s.title);
-    setFormCategory(s.category || 'Múa skill');
+    setFormCategory(
+      SAMPLE_CATEGORIES.includes(s.category)
+        ? s.category
+        : SAMPLE_CATEGORIES[0]
+    );
     setFormAspect(
       s.aspect === '16:9' || s.aspect === '4:3' ? s.aspect : '9:16'
     );
