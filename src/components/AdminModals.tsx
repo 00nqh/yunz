@@ -1154,7 +1154,7 @@ export function AdminModals({
                     className={`w-full py-2.5 rounded-full font-bold cursor-pointer ${theme.primaryBtn}`}
                   >
                     {extractingAudio
-                      ? '⏳ Đang tách riêng âm thanh khỏi video...'
+                      ? '⏳ Đang tải & lưu nhạc...'
                       : '+ Lưu Vào Danh Sách Góc Nhạc'}
                   </button>
                 </form>

@@ -1,12 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_CLOUDINARY_FREE_BYTES,
   buildCloudinaryUploadUrl,
   deriveCloudinaryVideoPosterUrl,
   formatCloudinaryErrorMessage,
+  inferUploadFileExtension,
   isCloudinaryConfigured,
   sanitizeCloudinaryConfig,
   selectLocalSamplesNeedingCloudSync,
+  uploadBlobToCloudinary,
 } from './cloudinaryUpload.ts';
 import type { SampleItem } from '../types.ts';
 
@@ -102,7 +105,30 @@ describe('cloudinaryUpload pure helpers', () => {
     );
   });
 
+  it('infers proper upload file extension from filename or blob mime', () => {
+    assert.equal(
+      inferUploadFileExtension(new Blob(['x'], { type: 'video/mp4' }), 'video', 'mix_144p.mp4'),
+      'mp4'
+    );
+    assert.equal(
+      inferUploadFileExtension(new Blob(['x'], { type: 'audio/mp4' }), 'video', 'track.m4a'),
+      'm4a'
+    );
+    assert.equal(
+      inferUploadFileExtension(new Blob(['x'], { type: 'audio/mpeg' }), 'video'),
+      'mp3'
+    );
+    assert.equal(
+      inferUploadFileExtension(new Blob(['x'], { type: 'image/png' }), 'image'),
+      'png'
+    );
+  });
+
   it('maps common Cloudinary error responses to clear Vietnamese messages', () => {
+    assert.match(
+      formatCloudinaryErrorMessage(400, 'Empty file'),
+      /rỗng \(0 KB\)/
+    );
     assert.match(
       formatCloudinaryErrorMessage(400, 'Upload preset must be whitelisted for unsigned uploads'),
       /Unsigned/
@@ -114,6 +140,36 @@ describe('cloudinaryUpload pure helpers', () => {
     assert.match(
       formatCloudinaryErrorMessage(401, 'Invalid cloud_name'),
       /Cloud Name/
+    );
+  });
+
+  it('rejects empty blobs before attempting network upload', async () => {
+    await assert.rejects(
+      () =>
+        uploadBlobToCloudinary(new Blob([]), {
+          cloudName: 'demo_cloud',
+          uploadPreset: 'vdc_unsigned',
+          resourceType: 'video',
+          fileName: 'empty.mp4',
+        }),
+      /rỗng \(0 KB\)/
+    );
+  });
+
+  it('rejects blobs exceeding the 100MB Cloudinary free limit', async () => {
+    const fakeHugeBlob = {
+      size: MAX_CLOUDINARY_FREE_BYTES + 1,
+      type: 'video/mp4',
+      slice: () => new Blob([]),
+    } as unknown as Blob;
+    await assert.rejects(
+      () =>
+        uploadBlobToCloudinary(fakeHugeBlob, {
+          cloudName: 'demo_cloud',
+          uploadPreset: 'vdc_unsigned',
+          resourceType: 'video',
+        }),
+      /100MB/
     );
   });
 });

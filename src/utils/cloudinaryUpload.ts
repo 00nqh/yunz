@@ -76,11 +76,61 @@ export function selectLocalSamplesNeedingCloudSync(
   });
 }
 
+export const MAX_CLOUDINARY_FREE_BYTES = 100 * 1024 * 1024;
+
+const ALLOWED_MEDIA_EXTENSIONS = new Set([
+  'mp4',
+  'mov',
+  'm4v',
+  'webm',
+  'mp3',
+  'm4a',
+  'wav',
+  'ogg',
+  'aac',
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+]);
+
+export function inferUploadFileExtension(
+  blob: Blob,
+  resourceType: CloudinaryResourceType,
+  fallbackFileName?: string
+): string {
+  const nameMatch = String(fallbackFileName || '')
+    .trim()
+    .toLowerCase()
+    .match(/\.([a-z0-9]{2,5})$/);
+  if (nameMatch && ALLOWED_MEDIA_EXTENSIONS.has(nameMatch[1])) {
+    return nameMatch[1];
+  }
+  const mime = String(blob?.type || '').toLowerCase();
+  if (resourceType === 'image') {
+    if (mime.includes('png')) return 'png';
+    if (mime.includes('webp')) return 'webp';
+    return 'jpg';
+  }
+  if (mime.includes('mpeg') || mime.includes('mp3')) return 'mp3';
+  if (mime.includes('mp4') && mime.includes('audio')) return 'm4a';
+  if (mime.includes('wav')) return 'wav';
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('aac')) return 'aac';
+  if (mime.includes('quicktime')) return 'mov';
+  if (mime.includes('webm')) return 'webm';
+  return 'mp4';
+}
+
 export function formatCloudinaryErrorMessage(
   status: number,
   rawMessage: string
 ): string {
   const lower = String(rawMessage || '').toLowerCase();
+  if (lower.includes('empty file')) {
+    return 'Tệp tải lên bị rỗng (0 KB) hoặc iPhone chưa tải xong tệp từ iCloud/Tệp về máy. Hãy kiểm tra mở thử tệp trên máy rồi chọn lại nhé!';
+  }
   if (lower.includes('upload preset must be whitelisted') || lower.includes('unsigned')) {
     return 'Upload Preset trên Cloudinary chưa chọn chế độ "Unsigned". Hãy vào Cloudinary → Settings → Upload → sửa Signing Mode thành Unsigned.';
   }
@@ -92,6 +142,9 @@ export function formatCloudinaryErrorMessage(
   }
   if (lower.includes('file size too large') || status === 413) {
     return 'File quá lớn vượt giới hạn tải lên miễn phí của Cloudinary (tối đa 100MB/video).';
+  }
+  if (lower.includes('invalid video file') || lower.includes('unsupported video format')) {
+    return 'Định dạng video/nhạc này không hợp lệ hoặc bị lỗi. Hãy thử đổi sang tệp .mp3 / .m4a / .mp4 khác nhé!';
   }
   return rawMessage
     ? `Lỗi tải lên Cloudinary: ${rawMessage}`
@@ -115,14 +168,33 @@ export async function uploadBlobToCloudinary(
     );
   }
 
+  if (!blob || blob.size <= 0) {
+    throw new Error(
+      'Tệp tải lên bị rỗng (0 KB). Có thể tệp tải về bị lỗi hoặc chưa tải xong — hãy kiểm tra mở thử tệp trên máy rồi chọn lại nhé!'
+    );
+  }
+
+  if (blob.size > MAX_CLOUDINARY_FREE_BYTES) {
+    throw new Error(
+      'File quá lớn vượt giới hạn tải lên miễn phí của Cloudinary (tối đa 100MB).'
+    );
+  }
+
+  // Verify the browser can actually read bytes from the File/Blob (catches iOS iCloud placeholder handles)
+  try {
+    const probe = await blob.slice(0, Math.min(16, blob.size)).arrayBuffer();
+    if (probe.byteLength === 0) {
+      throw new Error('EMPTY_READ');
+    }
+  } catch {
+    throw new Error(
+      'Không đọc được dữ liệu từ tệp này (có thể tệp đang nằm trên iCloud hoặc bị lỗi 0 KB). Hãy tải tệp về bộ nhớ máy rồi chọn lại nhé!'
+    );
+  }
+
   const endpoint = buildCloudinaryUploadUrl(cfg.cloudName, options.resourceType);
   const formData = new FormData();
-  const ext =
-    options.resourceType === 'image'
-      ? 'jpg'
-      : String(blob.type || '').includes('audio')
-      ? 'mp3'
-      : 'mp4';
+  const ext = inferUploadFileExtension(blob, options.resourceType, options.fileName);
   const safeFileName = options.fileName || `vdc_${Date.now()}.${ext}`;
   formData.append('file', blob, safeFileName);
   formData.append('upload_preset', cfg.uploadPreset);

@@ -160,12 +160,16 @@ export function getAudioContextConstructor(): AudioContextConstructor | null {
   return w.AudioContext || w.webkitAudioContext || null;
 }
 
+const MAX_LOCAL_WAV_DECODE_BYTES = 15 * 1024 * 1024;
+
 export async function extractPureAudioBlob(fileOrBlob: Blob): Promise<Blob> {
-  const mime = String(fileOrBlob?.type || '').toLowerCase();
+  if (!fileOrBlob || fileOrBlob.size <= 0) return fileOrBlob;
+  const mime = String(fileOrBlob.type || '').toLowerCase();
   if (mime.startsWith('audio/')) return fileOrBlob;
+  if (fileOrBlob.size > MAX_LOCAL_WAV_DECODE_BYTES) return fileOrBlob;
   try {
     const AudioCtx = getAudioContextConstructor();
-    if (!AudioCtx) return new Blob([fileOrBlob], { type: 'audio/mp4' });
+    if (!AudioCtx) return fileOrBlob;
     const ctx = new AudioCtx();
     const arrBuf = await fileOrBlob.arrayBuffer();
     const decoded = await ctx.decodeAudioData(arrBuf);
@@ -173,9 +177,9 @@ export async function extractPureAudioBlob(fileOrBlob: Blob): Promise<Blob> {
     if (ctx.close) {
       void ctx.close();
     }
-    return wavBlob;
+    return wavBlob.size > 44 ? wavBlob : fileOrBlob;
   } catch {
-    return new Blob([fileOrBlob], { type: 'audio/mp4' });
+    return fileOrBlob;
   }
 }
 

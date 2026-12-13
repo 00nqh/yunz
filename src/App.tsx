@@ -76,6 +76,7 @@ import {
   sanitizeFirestoreId,
 } from './utils/firestorePayloads';
 import {
+  inferUploadFileExtension,
   isCloudinaryConfigured,
   sanitizeCloudinaryConfig,
   selectLocalSamplesNeedingCloudSync,
@@ -843,8 +844,11 @@ export default function App() {
           let blob = await loadMediaBlob(`music_${t.id}`);
           if (blob) {
             if (String(blob.type || '').toLowerCase().startsWith('video/')) {
-              blob = await extractPureAudioBlob(blob);
-              await saveMediaBlob(`music_${t.id}`, blob);
+              const extracted = await extractPureAudioBlob(blob);
+              if (extracted !== blob) {
+                blob = extracted;
+                await saveMediaBlob(`music_${t.id}`, blob);
+              }
             }
             const url = URL.createObjectURL(blob);
             createdUrls.push(url);
@@ -1038,6 +1042,13 @@ export default function App() {
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size <= 0) {
+      triggerToast(
+        '⚠️ Tệp này đang bị rỗng (0 KB) — có thể tải về bị lỗi hoặc chưa tải xong. Hãy kiểm tra lại tệp trên máy!'
+      );
+      e.target.value = '';
+      return;
+    }
     setPendingTrackFile(file);
     setPendingTrackFileName(file.name);
     if (!newTrackTitle.trim()) {
@@ -1063,18 +1074,25 @@ export default function App() {
     if (pendingTrackFile) {
       setExtractingAudio(true);
       try {
-        const pureAudioBlob = await extractPureAudioBlob(pendingTrackFile);
         if (cloudinaryConfigured && isOwnerUnlocked) {
-          const uploaded = await uploadBlobToCloudinary(pureAudioBlob, {
+          // Upload the original compressed audio/video file directly to Cloudinary
+          // instead of decoding long mixes into huge uncompressed WAVs in mobile RAM.
+          const realExt = inferUploadFileExtension(
+            pendingTrackFile,
+            'video',
+            pendingTrackFile.name
+          );
+          const uploaded = await uploadBlobToCloudinary(pendingTrackFile, {
             cloudName: settings.cloudinaryCloudName || '',
             uploadPreset: settings.cloudinaryUploadPreset || '',
             resourceType: 'video',
-            fileName: `${id}.mp3`,
+            fileName: `${id}.${realExt}`,
             folder: 'van_diep_cac/music',
           });
           uploadedAudioUrl = uploaded.secureUrl;
           hasIdbBlob = false;
         } else {
+          const pureAudioBlob = await extractPureAudioBlob(pendingTrackFile);
           await saveMediaBlob(`music_${id}`, pureAudioBlob);
           const liveUrl = URL.createObjectURL(pureAudioBlob);
           setCustomTrackUrlsMap((prev) => ({ ...prev, [id]: liveUrl }));
