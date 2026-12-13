@@ -2,12 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INITIAL_DEMO_SAMPLES, SAMPLE_CATEGORIES } from '../constants';
 import {
+  DAILY_FORTUNE_LIMIT,
   calculateOrderEstimate,
   calculatePollPercentages,
   calculateSkillShopEstimate,
+  consumeFortuneDraw,
   filterSamples,
+  formatOrderSkillLabel,
+  formatSamplePrice,
   getBackdropParticleCount,
+  getLocalDateKey,
   getNextSampleCode,
+  getRemainingFortuneDraws,
   hashSecretPin,
   isShowcaseSample,
   isValidExternalVideoUrl,
@@ -15,7 +21,9 @@ import {
   normalizeSettings,
   paginateSamples,
   parseGuideBlocks,
+  resolveOrderSelectedSkills,
   resolveOrderStyle,
+  sanitizeSamplePrice,
   sanitizeSamplesForStorage,
   sortSamplesNewestFirst,
   validateJadeOrder,
@@ -324,4 +332,95 @@ test('getNextSampleCode increments above the highest existing sample code number
   ];
   assert.equal(getNextSampleCode(list), '#S75');
 });
+
+test('per-skill price sanitization, formatting, and dynamic Skill Shop estimates work accurately', () => {
+  assert.equal(sanitizeSamplePrice('15k'), 15);
+  assert.equal(sanitizeSamplePrice(' 25 '), 25);
+  assert.equal(sanitizeSamplePrice(-5), 0);
+  assert.equal(sanitizeSamplePrice('abc'), 0);
+  assert.equal(formatSamplePrice(12), '12k');
+  assert.equal(formatSamplePrice(0), '5–7k');
+  assert.equal(formatSamplePrice(undefined), '5–7k');
+
+  const pricedA = { ...INITIAL_DEMO_SAMPLES[0], code: '#S10', title: 'Hoả Điệp', price: 10 };
+  const pricedB = { ...INITIAL_DEMO_SAMPLES[1], code: '#S11', title: 'Nguyệt Ảnh', price: 15 };
+  const unpricedC = { ...INITIAL_DEMO_SAMPLES[2], code: '#S12', title: 'Tơ Hồng', price: 0 };
+
+  assert.equal(calculateSkillShopEstimate([]), '0k');
+  assert.equal(calculateSkillShopEstimate([pricedA, pricedB]), '25k');
+  assert.equal(calculateSkillShopEstimate([pricedA, unpricedC]), '15–17k');
+  assert.equal(calculateSkillShopEstimate([unpricedC]), '5–7k');
+  assert.equal(formatOrderSkillLabel(pricedA), '#S10 (Hoả Điệp) • 10k');
+  assert.equal(formatOrderSkillLabel(unpricedC), '#S12 (Tơ Hồng)');
+});
+
+test('resolveOrderSelectedSkills matches both legacy and priced order codes against samples', () => {
+  const catalog = [
+    { ...INITIAL_DEMO_SAMPLES[0], code: '#S74', title: 'Điệp Ảnh Phi Vũ', price: 12 },
+    { ...INITIAL_DEMO_SAMPLES[1], code: '#S55', title: 'Minh Đăng', price: 0 },
+  ];
+
+  const resolved = resolveOrderSelectedSkills(
+    [
+      '#S74 (Điệp Ảnh Phi Vũ) • 12k',
+      '#S55 (Minh Đăng)',
+      '#S99 (Mẫu đã xoá) • 20k',
+    ],
+    catalog
+  );
+
+  assert.equal(resolved.length, 3);
+  assert.equal(resolved[0].code, '#S74');
+  assert.equal(resolved[0].title, 'Điệp Ảnh Phi Vũ');
+  assert.equal(resolved[0].priceLabel, '12k');
+  assert.equal(resolved[0].sample?.id, catalog[0].id);
+
+  assert.equal(resolved[1].code, '#S55');
+  assert.equal(resolved[1].priceLabel, '5–7k');
+  assert.equal(resolved[1].sample?.id, catalog[1].id);
+
+  assert.equal(resolved[2].code, '#S99');
+  assert.equal(resolved[2].title, 'Mẫu đã xoá');
+  assert.equal(resolved[2].priceLabel, '20k');
+  assert.equal(resolved[2].sample, undefined);
+});
+
+test('daily Gieo Quẻ limit allows 2 draws per day, blocks the 3rd, and resets next day', () => {
+  assert.equal(DAILY_FORTUNE_LIMIT, 2);
+  assert.equal(getLocalDateKey(new Date(2026, 11, 13)), '2026-12-13');
+
+  const day1 = '2026-12-13';
+  const day2 = '2026-12-14';
+
+  assert.equal(getRemainingFortuneDraws(null, day1), 2);
+
+  const draw1 = consumeFortuneDraw(null, day1, 'sample_1');
+  assert.equal(draw1.allowed, true);
+  assert.equal(draw1.remaining, 1);
+  assert.equal(draw1.nextState.count, 1);
+  assert.equal(draw1.nextState.lastSampleId, 'sample_1');
+  assert.equal(getRemainingFortuneDraws(draw1.nextState, day1), 1);
+
+  const draw2 = consumeFortuneDraw(draw1.nextState, day1, 'sample_2');
+  assert.equal(draw2.allowed, true);
+  assert.equal(draw2.remaining, 0);
+  assert.equal(draw2.nextState.count, 2);
+  assert.equal(getRemainingFortuneDraws(draw2.nextState, day1), 0);
+
+  const draw3 = consumeFortuneDraw(draw2.nextState, day1, 'sample_3');
+  assert.equal(draw3.allowed, false);
+  assert.equal(draw3.remaining, 0);
+  assert.equal(draw3.nextState.count, 2);
+  assert.equal(draw3.nextState.lastSampleId, 'sample_2');
+
+  // Resets automatically on the next calendar day
+  assert.equal(getRemainingFortuneDraws(draw2.nextState, day2), 2);
+  const nextDayDraw = consumeFortuneDraw(draw2.nextState, day2, 'sample_4');
+  assert.equal(nextDayDraw.allowed, true);
+  assert.equal(nextDayDraw.remaining, 1);
+  assert.equal(nextDayDraw.nextState.dateKey, day2);
+  assert.equal(nextDayDraw.nextState.count, 1);
+});
+
+
 

@@ -54,10 +54,106 @@ export function calculateOrderEstimate(
   };
 }
 
-export function calculateSkillShopEstimate(selectedCount: number): string {
-  const count = Math.max(0, Math.floor(selectedCount));
-  if (count === 0) return '0k';
-  return `${count * 5}–${count * 7}k`;
+export function sanitizeSamplePrice(raw: unknown): number {
+  const cleaned =
+    typeof raw === 'string'
+      ? raw.trim().replace(/k$/i, '').replace(/[^\d.]/g, '')
+      : raw;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(100000, Math.floor(num));
+}
+
+export function formatSamplePrice(price?: number): string {
+  const safe = sanitizeSamplePrice(price);
+  return safe > 0 ? `${safe}k` : '5–7k';
+}
+
+export function formatOrderSkillLabel(sample: SampleItem): string {
+  const safePrice = sanitizeSamplePrice(sample.price);
+  return safePrice > 0
+    ? `${sample.code} (${sample.title}) • ${safePrice}k`
+    : `${sample.code} (${sample.title})`;
+}
+
+export function calculateSkillShopEstimate(
+  selected: number | SampleItem[]
+): string {
+  if (typeof selected === 'number') {
+    const count = Math.max(0, Math.floor(selected));
+    if (count === 0) return '0k';
+    return `${count * 5}–${count * 7}k`;
+  }
+  if (!Array.isArray(selected) || selected.length === 0) return '0k';
+  let minTotal = 0;
+  let maxTotal = 0;
+  for (const item of selected) {
+    const customPrice = sanitizeSamplePrice(item.price);
+    if (customPrice > 0) {
+      minTotal += customPrice;
+      maxTotal += customPrice;
+    } else {
+      minTotal += 5;
+      maxTotal += 7;
+    }
+  }
+  return minTotal === maxTotal ? `${minTotal}k` : `${minTotal}–${maxTotal}k`;
+}
+
+export interface ResolvedOrderSkill {
+  rawLabel: string;
+  code: string;
+  title: string;
+  priceLabel: string;
+  sample?: SampleItem;
+}
+
+export function resolveOrderSelectedSkills(
+  orderCodes: string[] | undefined,
+  samples: SampleItem[]
+): ResolvedOrderSkill[] {
+  if (!Array.isArray(orderCodes) || orderCodes.length === 0) return [];
+  const sampleByCode = new Map<string, SampleItem>();
+  for (const s of samples) {
+    const key = String(s.code || '').trim().toUpperCase();
+    if (key && !sampleByCode.has(key)) {
+      sampleByCode.set(key, s);
+    }
+  }
+
+  return orderCodes
+    .map((raw) => String(raw || '').trim())
+    .filter((raw) => raw.length > 0)
+    .map((rawLabel) => {
+      const codeMatch = rawLabel.match(/#[A-Za-z]*\d+/);
+      const code = codeMatch ? codeMatch[0].toUpperCase() : '';
+      const matchedSample = code ? sampleByCode.get(code) : undefined;
+
+      const titleMatch = rawLabel.match(/\(([^)]+)\)/);
+      const extractedTitle = titleMatch ? titleMatch[1].trim() : '';
+      const title =
+        extractedTitle ||
+        matchedSample?.title ||
+        rawLabel.replace(/^#[A-Za-z]*\d+\s*/, '').trim() ||
+        rawLabel;
+
+      const inlinePriceMatch = rawLabel.match(/[•\-]\s*(\d+)\s*k\b/i);
+      const inlinePrice = inlinePriceMatch
+        ? sanitizeSamplePrice(inlinePriceMatch[1])
+        : 0;
+      const priceLabel =
+        inlinePrice > 0
+          ? `${inlinePrice}k`
+          : formatSamplePrice(matchedSample?.price);
+
+      return {
+        rawLabel,
+        code: code || matchedSample?.code || 'Skill',
+        title,
+        priceLabel,
+        sample: matchedSample,
+      };
+    });
 }
 
 export function resolveOrderStyle(
@@ -339,4 +435,71 @@ export function getNextSampleCode(samples: SampleItem[]): string {
   );
   return `#S${String(maxCode + 1).padStart(2, '0')}`;
 }
+
+export const DAILY_FORTUNE_LIMIT = 2;
+
+export interface FortuneDailyState {
+  dateKey: string;
+  count: number;
+  lastSampleId?: string;
+}
+
+export function getLocalDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function getRemainingFortuneDraws(
+  state: Partial<FortuneDailyState> | null | undefined,
+  todayKey: string,
+  maxPerDay = DAILY_FORTUNE_LIMIT
+): number {
+  const safeMax = Math.max(1, Math.floor(maxPerDay));
+  if (!state || state.dateKey !== todayKey) {
+    return safeMax;
+  }
+  const used = Math.max(0, Math.floor(Number(state.count) || 0));
+  return Math.max(0, safeMax - used);
+}
+
+export function consumeFortuneDraw(
+  state: Partial<FortuneDailyState> | null | undefined,
+  todayKey: string,
+  sampleId?: string,
+  maxPerDay = DAILY_FORTUNE_LIMIT
+): {
+  allowed: boolean;
+  nextState: FortuneDailyState;
+  remaining: number;
+} {
+  const safeMax = Math.max(1, Math.floor(maxPerDay));
+  const used =
+    state && state.dateKey === todayKey
+      ? Math.max(0, Math.floor(Number(state.count) || 0))
+      : 0;
+  if (used >= safeMax) {
+    return {
+      allowed: false,
+      nextState: {
+        dateKey: todayKey,
+        count: used,
+        lastSampleId: state?.lastSampleId,
+      },
+      remaining: 0,
+    };
+  }
+  const nextCount = used + 1;
+  return {
+    allowed: true,
+    nextState: {
+      dateKey: todayKey,
+      count: nextCount,
+      lastSampleId: sampleId || state?.lastSampleId,
+    },
+    remaining: Math.max(0, safeMax - nextCount),
+  };
+}
+
 

@@ -120,7 +120,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'code', 'title', 'category', 'aspect', 'duration',
-          'software', 'desc', 'likes', 'isNew', 'isDemo', 'isPublic',
+          'software', 'desc', 'likes', 'price', 'isNew', 'isDemo', 'isPublic',
           'scene', 'codeType', 'locked', 'videoUrl', 'thumbUrl',
           'qrUrls', 'drvUrl', 'vipPin', 'createdAt', 'updatedAt'
         ])
@@ -133,6 +133,7 @@ service cloud.firestore {
         && (!('software' in data) || (data.software is string && data.software.size() <= 100))
         && (!('desc' in data) || (data.desc is string && data.desc.size() <= 1000))
         && data.likes is int && data.likes >= 0 && data.likes <= 10000000
+        && (!('price' in data) || (data.price is int && data.price >= 0 && data.price <= 100000))
         && data.isNew is bool
         && data.isDemo is bool
         && data.isPublic is bool

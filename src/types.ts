@@ -50,6 +50,7 @@ export interface SampleItem {
   software: string;
   desc: string;
   likes: number;
+  price?: number;
   isNew: boolean;
   isDemo: boolean;
   scene: SampleScene;

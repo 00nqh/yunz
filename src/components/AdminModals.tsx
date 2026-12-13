@@ -1,6 +1,21 @@
-import React from 'react';
-import { Edit3, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Edit3,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { SAMPLE_CATEGORIES } from '../constants';
+import {
+  formatSamplePrice,
+  resolveOrderSelectedSkills,
+  sanitizeSamplePrice,
+} from '../utils/logic';
 import type {
   AspectRatioOption,
   CustomTrackRecord,
@@ -41,6 +56,8 @@ export interface AdminModalsProps {
   setFormCategory: (v: string) => void;
   formAspect: AspectRatioOption;
   setFormAspect: (v: AspectRatioOption) => void;
+  formPrice: string;
+  setFormPrice: (v: string) => void;
   formMode: SampleCodeType;
   setFormMode: (v: SampleCodeType) => void;
   formDrvUrl: string;
@@ -63,6 +80,7 @@ export interface AdminModalsProps {
   samples: SampleItem[];
   onPurgeDemos: () => void;
   onStartEditSample: (s: SampleItem) => void;
+  onQuickUpdateSamplePrice: (s: SampleItem, rawPrice: string) => Promise<void> | void;
   onDeleteSample: (s: SampleItem) => void;
 
   // Poll config
@@ -149,6 +167,8 @@ export function AdminModals({
   setFormCategory,
   formAspect,
   setFormAspect,
+  formPrice,
+  setFormPrice,
   formMode,
   setFormMode,
   formDrvUrl,
@@ -169,6 +189,7 @@ export function AdminModals({
   samples,
   onPurgeDemos,
   onStartEditSample,
+  onQuickUpdateSamplePrice,
   onDeleteSample,
   pollTitleDraft,
   setPollTitleDraft,
@@ -212,6 +233,62 @@ export function AdminModals({
   setSettingsDraft,
   onSaveSystemSettings,
 }: AdminModalsProps) {
+  const [manageQuery, setManageQuery] = useState('');
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
+  const [selectedOrderKey, setSelectedOrderKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (studioTab !== 'orders') {
+      setSelectedOrderKey(null);
+    }
+  }, [studioTab]);
+
+  const filteredManageSamples = useMemo(() => {
+    const q = manageQuery.trim().toLowerCase();
+    if (!q) return samples;
+    return samples.filter((s) =>
+      `${s.code} ${s.title} ${s.category}`.toLowerCase().includes(q)
+    );
+  }, [samples, manageQuery]);
+
+  const selectedOrder = useMemo(() => {
+    if (!selectedOrderKey) return null;
+    return (
+      ordersInbox.find(
+        (ord) => (ord.id || ord.ticketId) === selectedOrderKey
+      ) || null
+    );
+  }, [ordersInbox, selectedOrderKey]);
+
+  const selectedOrderSkills = useMemo(
+    () =>
+      selectedOrder
+        ? resolveOrderSelectedSkills(selectedOrder.codes, samples)
+        : [],
+    [selectedOrder, samples]
+  );
+
+  const handleSaveInlinePrice = async (sample: SampleItem) => {
+    const rawVal =
+      priceDrafts[sample.id] !== undefined
+        ? priceDrafts[sample.id]
+        : sample.price && sample.price > 0
+        ? String(Math.floor(sample.price))
+        : '';
+    setSavingPriceId(sample.id);
+    try {
+      await onQuickUpdateSamplePrice(sample, rawVal);
+      const safeNum = sanitizeSamplePrice(rawVal);
+      setPriceDrafts((prev) => ({
+        ...prev,
+        [sample.id]: safeNum > 0 ? String(safeNum) : '',
+      }));
+    } finally {
+      setSavingPriceId(null);
+    }
+  };
+
   return (
     <>
       {/* MODAL 7: CỔNG XÁC THỰC CHỦ CÁC (GOOGLE CLOUD AUTH) */}
@@ -484,6 +561,31 @@ export function AdminModals({
                       </option>
                     </select>
                   </div>
+
+                  <div className="col-span-2">
+                    <label
+                      htmlFor="admin-sample-price"
+                      className="block text-[#fde68a] font-semibold mb-1"
+                    >
+                      💰 Giá tiền skill (nghìn đồng — VD: nhập 10 = 10k, bỏ trống = 5–7k):
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="admin-sample-price"
+                        type="number"
+                        min={0}
+                        max={100000}
+                        inputMode="numeric"
+                        value={formPrice}
+                        onChange={(e) => setFormPrice(e.target.value)}
+                        placeholder="VD: 10 (nghĩa là 10k) — để trống = mặc định 5–7k"
+                        className={`flex-1 rounded-full px-3.5 py-2 text-white outline-none border ${theme.subCardBg}`}
+                      />
+                      <span className="px-3 py-2 rounded-full bg-black/40 border border-[#e6be70]/35 text-[#fde68a] font-bold shrink-0">
+                        {formatSamplePrice(sanitizeSamplePrice(formPrice))}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
                 <div>
@@ -710,46 +812,123 @@ export function AdminModals({
                   </button>
                 </div>
 
-                <div className="space-y-2 max-h-72 overflow-y-auto">
-                  {samples.map((s) => (
-                    <div
-                      key={s.id}
-                      className={`rounded-2xl p-2.5 border flex items-center justify-between gap-2 ${theme.subCardBg}`}
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-white truncate">
-                          {s.code} • {s.title}
-                        </p>
-                        <p className="text-[10px] text-slate-400">
-                          {s.category} •{' '}
-                          {s.codeType === 'none'
-                            ? 'Chỉ trưng bày'
-                            : s.codeType === 'vip_locked'
-                            ? '🔒 VIP'
-                            : '🎲 Có code'}{' '}
-                          • {s.isCloudSynced ? '☁️ Đám mây' : '📱 Cục bộ'}
-                        </p>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    aria-label="Tìm mẫu trong kho để cập nhật giá"
+                    value={manageQuery}
+                    onChange={(e) => setManageQuery(e.target.value)}
+                    placeholder="Tìm nhanh mã #S74 hoặc tên skill để đổi giá..."
+                    className={`w-full rounded-full pl-8 pr-3.5 py-2 text-xs text-white placeholder-slate-400 outline-none border ${theme.subCardBg}`}
+                  />
+                </div>
+
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                  {filteredManageSamples.map((s) => {
+                    const currentPriceStr =
+                      s.price && s.price > 0 ? String(Math.floor(s.price)) : '';
+                    const draftVal =
+                      priceDrafts[s.id] !== undefined
+                        ? priceDrafts[s.id]
+                        : currentPriceStr;
+                    const isDirty =
+                      sanitizeSamplePrice(draftVal) !==
+                      sanitizeSamplePrice(s.price);
+                    const isSavingPrice = savingPriceId === s.id;
+
+                    return (
+                      <div
+                        key={s.id}
+                        className={`rounded-2xl p-2.5 border space-y-2 ${theme.subCardBg}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-bold text-white truncate">
+                              {s.code} • {s.title}
+                            </p>
+                            <p className="text-[10px] text-slate-400">
+                              {s.category} •{' '}
+                              {s.codeType === 'none'
+                                ? 'Chỉ trưng bày'
+                                : s.codeType === 'vip_locked'
+                                ? '🔒 VIP'
+                                : '🎲 Có code'}{' '}
+                              • {s.isCloudSynced ? '☁️ Đám mây' : '📱 Cục bộ'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`Sửa mẫu ${s.code}`}
+                              onClick={() => onStartEditSample(s)}
+                              className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-amber-200 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Xoá mẫu ${s.code}`}
+                              onClick={() => onDeleteSample(s)}
+                              className="w-8 h-8 rounded-full bg-rose-500/20 flex items-center justify-center text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Cập nhật giá tiền nhanh cho từng skill */}
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                          <span className="text-[11px] text-[#fde68a] font-semibold shrink-0">
+                            💰 Giá: {formatSamplePrice(s.price)}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <div className="flex items-center rounded-full bg-black/45 border border-white/15 px-2.5 py-1">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100000}
+                                inputMode="numeric"
+                                aria-label={`Giá tiền skill ${s.code} (nghìn đồng)`}
+                                value={draftVal}
+                                onChange={(e) =>
+                                  setPriceDrafts((prev) => ({
+                                    ...prev,
+                                    [s.id]: e.target.value,
+                                  }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void handleSaveInlinePrice(s);
+                                  }
+                                }}
+                                placeholder="5~7"
+                                className="w-12 bg-transparent text-white text-[11px] font-semibold text-right outline-none"
+                              />
+                              <span className="text-[10px] text-[#fde68a] font-bold ml-0.5">
+                                k
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isSavingPrice}
+                              aria-label={`Lưu giá ${s.code}`}
+                              onClick={() => void handleSaveInlinePrice(s)}
+                              className={`px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                                isDirty
+                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                  : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                              }`}
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>{isSavingPrice ? '...' : 'Lưu giá'}</span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          aria-label={`Sửa mẫu ${s.code}`}
-                          onClick={() => onStartEditSample(s)}
-                          className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-amber-200 cursor-pointer"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Xoá mẫu ${s.code}`}
-                          onClick={() => onDeleteSample(s)}
-                          className="w-8 h-8 rounded-full bg-rose-500/20 flex items-center justify-center text-rose-300 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1041,45 +1220,213 @@ export function AdminModals({
 
             {/* TAB 5: HÒM ĐƠN */}
             {studioTab === 'orders' && (
-              <div className="space-y-2.5 text-xs max-h-80 overflow-y-auto">
+              <div className="space-y-2.5 text-xs max-h-[60vh] overflow-y-auto pr-0.5">
                 {ordersInbox.length === 0 ? (
                   <div
                     className={`rounded-2xl p-6 text-center text-slate-400 border ${theme.subCardBg}`}
                   >
                     Chưa có đơn Thĩnh Mẫu nào gửi về.
                   </div>
-                ) : (
-                  ordersInbox.map((ord) => (
+                ) : selectedOrder ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrderKey(null)}
+                        className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span>Danh sách đơn</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Xoá đơn ${selectedOrder.ticketId}`}
+                        onClick={() => {
+                          onDeleteOrder(selectedOrder);
+                          setSelectedOrderKey(null);
+                        }}
+                        className="px-3 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Xoá đơn</span>
+                      </button>
+                    </div>
+
+                    {/* THÔNG TIN CHUNG ĐƠN HÀNG */}
                     <div
-                      key={ord.id || ord.ticketId}
-                      className={`rounded-2xl p-3 border space-y-1 ${theme.subCardBg}`}
+                      className={`rounded-2xl p-3.5 border border-[#e6be70]/50 space-y-2 ${theme.subCardBg}`}
+                    >
+                      <div className="flex items-start justify-between gap-2 pb-2 border-b border-white/10">
+                        <div>
+                          <p className="font-mono font-bold text-sm text-[#fde68a]">
+                            {selectedOrder.ticketId}
+                          </p>
+                          <p className="text-[10px] text-slate-400">
+                            {selectedOrder.date}
+                          </p>
+                        </div>
+                        <span className="px-3 py-1 rounded-full bg-[#2a1019] border border-[#e6be70]/60 text-sm font-bold text-[#fde68a]">
+                          ~{selectedOrder.priceDisplay}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1 text-[11px]">
+                        <p className="text-white">
+                          <span className="text-slate-400">Khách hàng:</span>{' '}
+                          <strong>{selectedOrder.client}</strong>
+                        </p>
+                        <p className="text-[#fde68a]">
+                          <span className="text-slate-400">Liên hệ:</span>{' '}
+                          <strong>{selectedOrder.contact}</strong>
+                        </p>
+                        <p className="text-sky-200">
+                          <span className="text-slate-400">Hạng mục:</span>{' '}
+                          {selectedOrder.serviceName} (x{selectedOrder.qty}) •{' '}
+                          {selectedOrder.vibe} • {selectedOrder.aspect}
+                        </p>
+                        {selectedOrder.needPrivacy && (
+                          <p className="inline-block px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-semibold">
+                            🔒 Khách yêu cầu Privacy chống leak
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* DANH SÁCH CÁC SKILL KHÁCH ĐÃ CHỌN */}
+                    <div
+                      className={`rounded-2xl p-3.5 border border-[#e6be70]/40 space-y-2.5 ${theme.subCardBg}`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono font-bold text-[#fde68a]">
-                          {ord.ticketId} • ~{ord.priceDisplay}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Xoá đơn ${ord.ticketId}`}
-                          onClick={() => onDeleteOrder(ord)}
-                          className="text-rose-300 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <h4 className="font-bold text-[#fde68a] text-xs">
+                          🦋 Các Skill Khách Đã Chọn ({selectedOrderSkills.length}{' '}
+                          mẫu)
+                        </h4>
                       </div>
-                      <p className="font-semibold text-white">
-                        {ord.client} •{' '}
-                        <span className="text-[#fde68a]">{ord.contact}</span>
+
+                      {selectedOrderSkills.length === 0 ? (
+                        <p className="text-[11px] text-slate-400 italic">
+                          Đơn này không đính kèm mã skill trưng bày.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {selectedOrderSkills.map((item, idx) => (
+                            <div
+                              key={`${item.rawLabel}_${idx}`}
+                              className="rounded-xl p-2 bg-black/40 border border-white/10 flex items-center gap-2.5"
+                            >
+                              {item.sample?.thumbUrl ? (
+                                <img
+                                  src={item.sample.thumbUrl}
+                                  alt={item.title}
+                                  className="w-10 h-14 rounded-lg object-cover bg-black shrink-0 border border-white/10"
+                                />
+                              ) : (
+                                <div className="w-10 h-14 rounded-lg bg-[#2a1019] border border-[#e6be70]/40 flex items-center justify-center text-[10px] font-mono font-bold text-[#fde68a] shrink-0">
+                                  {item.code}
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <p className="font-bold text-[#fff7e8] text-xs truncate">
+                                  <span className="font-mono text-[#fde68a] mr-1">
+                                    {item.code}
+                                  </span>
+                                  {item.title}
+                                </p>
+                                <p className="text-[10px] text-slate-400">
+                                  {item.sample
+                                    ? `${item.sample.category} • ${item.sample.duration}s • ${item.sample.aspect}`
+                                    : 'Mẫu theo mã khách chọn'}
+                                </p>
+                              </div>
+                              <span className="px-2.5 py-1 rounded-full bg-[#2a1019] border border-[#e6be70]/50 text-[11px] font-bold text-[#fde68a] shrink-0">
+                                {item.priceLabel}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* GHI CHÚ / YÊU CẦU */}
+                    <div
+                      className={`rounded-2xl p-3 border space-y-1 ${theme.subCardBg}`}
+                    >
+                      <p className="text-[11px] font-semibold text-slate-300">
+                        📝 Ghi chú & Yêu cầu:
                       </p>
-                      <p className="text-[11px] text-sky-200">
-                        {ord.serviceName} (x{ord.qty}) • {ord.vibe} •{' '}
-                        {ord.aspect}
-                      </p>
-                      <p className="text-[11px] text-slate-300 bg-black/30 p-2 rounded-xl">
-                        {ord.idea}
+                      <p className="text-[11px] text-slate-200 bg-black/35 p-2.5 rounded-xl whitespace-pre-wrap leading-relaxed">
+                        {selectedOrder.idea}
                       </p>
                     </div>
-                  ))
+                  </div>
+                ) : (
+                  ordersInbox.map((ord) => {
+                    const ordKey = ord.id || ord.ticketId;
+                    const skillCount = Array.isArray(ord.codes)
+                      ? ord.codes.length
+                      : 0;
+                    return (
+                      <div
+                        key={ordKey}
+                        className={`rounded-2xl border overflow-hidden transition hover:border-[#e6be70]/60 ${theme.subCardBg}`}
+                      >
+                        <div className="flex items-stretch">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedOrderKey(ordKey)}
+                            aria-label={`Xem chi tiết đơn ${ord.ticketId}`}
+                            className="flex-1 text-left p-3 space-y-1.5 cursor-pointer hover:bg-white/5 transition min-w-0"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-[#fde68a]">
+                                {ord.ticketId} • ~{ord.priceDisplay}
+                              </span>
+                              <span className="text-[10px] text-slate-400 flex items-center gap-0.5 shrink-0">
+                                <span>Xem chi tiết</span>
+                                <ChevronRight className="w-3.5 h-3.5 text-[#fde68a]" />
+                              </span>
+                            </div>
+                            <p className="font-semibold text-white truncate">
+                              {ord.client} •{' '}
+                              <span className="text-[#fde68a]">
+                                {ord.contact}
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-sky-200 truncate">
+                              {ord.serviceName} (x{ord.qty}) • {ord.vibe}
+                            </p>
+                            {skillCount > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {ord.codes.slice(0, 3).map((c, idx) => (
+                                  <span
+                                    key={`${c}_${idx}`}
+                                    className="px-2 py-0.5 rounded-full bg-[#2a1019] border border-[#e6be70]/40 text-[10px] text-[#fde68a] max-w-[180px] truncate"
+                                  >
+                                    🦋 {c}
+                                  </span>
+                                ))}
+                                {skillCount > 3 && (
+                                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] text-slate-200">
+                                    +{skillCount - 3} skill nữa
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </button>
+                          <div className="flex items-center pr-2.5 pl-1 border-l border-white/10">
+                            <button
+                              type="button"
+                              aria-label={`Xoá đơn ${ord.ticketId}`}
+                              onClick={() => onDeleteOrder(ord)}
+                              className="w-8 h-8 rounded-full bg-rose-500/15 hover:bg-rose-500/30 flex items-center justify-center text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             )}
@@ -1214,6 +1561,87 @@ export function AdminModals({
                     }
                     className={`w-full rounded-full px-3.5 py-2 text-white border ${theme.subCardBg}`}
                   />
+                </div>
+
+                <div className="rounded-2xl p-3 bg-black/30 border border-white/10 space-y-2">
+                  <span className="font-bold text-[#fde68a] block">
+                    🔗 Liên Kết Mạng Xã Hội (TikTok • Facebook • Discord)
+                  </span>
+                  <div>
+                    <label
+                      htmlFor="admin-social-tiktok"
+                      className="block text-slate-300 mb-1"
+                    >
+                      Link TikTok:
+                    </label>
+                    <input
+                      id="admin-social-tiktok"
+                      type="text"
+                      value={
+                        settingsDraft.socialTiktok === '#'
+                          ? ''
+                          : settingsDraft.socialTiktok || ''
+                      }
+                      onChange={(e) =>
+                        setSettingsDraft((s) => ({
+                          ...s,
+                          socialTiktok: e.target.value,
+                        }))
+                      }
+                      placeholder="https://www.tiktok.com/@ten_cua_ban"
+                      className={`w-full rounded-full px-3 py-1.5 text-white border outline-none ${theme.subCardBg}`}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="admin-social-facebook"
+                      className="block text-slate-300 mb-1"
+                    >
+                      Link Facebook:
+                    </label>
+                    <input
+                      id="admin-social-facebook"
+                      type="text"
+                      value={
+                        settingsDraft.socialFacebook === '#'
+                          ? ''
+                          : settingsDraft.socialFacebook || ''
+                      }
+                      onChange={(e) =>
+                        setSettingsDraft((s) => ({
+                          ...s,
+                          socialFacebook: e.target.value,
+                        }))
+                      }
+                      placeholder="https://www.facebook.com/ten_cua_ban"
+                      className={`w-full rounded-full px-3 py-1.5 text-white border outline-none ${theme.subCardBg}`}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="admin-social-discord"
+                      className="block text-slate-300 mb-1"
+                    >
+                      Link Discord:
+                    </label>
+                    <input
+                      id="admin-social-discord"
+                      type="text"
+                      value={
+                        settingsDraft.socialDiscord === '#'
+                          ? ''
+                          : settingsDraft.socialDiscord || ''
+                      }
+                      onChange={(e) =>
+                        setSettingsDraft((s) => ({
+                          ...s,
+                          socialDiscord: e.target.value,
+                        }))
+                      }
+                      placeholder="https://discord.gg/..."
+                      className={`w-full rounded-full px-3 py-1.5 text-white border outline-none ${theme.subCardBg}`}
+                    />
+                  </div>
                 </div>
 
                 <div>

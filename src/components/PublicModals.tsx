@@ -7,7 +7,12 @@ import {
   SHOWCASE_PAGE_SIZE,
   SKILL_SHOP_CATEGORIES,
 } from '../constants';
-import { isShowcaseSample, paginateSamples } from '../utils/logic';
+import {
+  DAILY_FORTUNE_LIMIT,
+  formatSamplePrice,
+  isShowcaseSample,
+  paginateSamples,
+} from '../utils/logic';
 import type {
   ActiveModalType,
   AspectRatioOption,
@@ -29,6 +34,7 @@ export interface PublicModalsProps {
   theme: ThemeConfig;
   settings: PavilionSettings;
   samples: SampleItem[];
+  samplesLoading?: boolean;
   rankedByLikes: SampleItem[];
   qrUrlsMap: Record<string, QrAsset[]>;
   isSampleLockedForVisitor: (sample: SampleItem) => boolean;
@@ -104,6 +110,8 @@ export interface PublicModalsProps {
 
   // Fortune Slip & VIP
   fortuneSample: SampleItem | null;
+  fortuneLimitReached?: boolean;
+  remainingFortuneDraws?: number;
   vipInputPin: string;
   setVipInputPin: (v: string) => void;
   onUnlockVipSubmit: (e: React.FormEvent) => void;
@@ -115,6 +123,7 @@ export function PublicModals({
   theme,
   settings,
   samples,
+  samplesLoading = false,
   rankedByLikes,
   qrUrlsMap,
   isSampleLockedForVisitor,
@@ -180,6 +189,8 @@ export function PublicModals({
   skillError,
   onMintSkillShopOrder,
   fortuneSample,
+  fortuneLimitReached = false,
+  remainingFortuneDraws = DAILY_FORTUNE_LIMIT,
   vipInputPin,
   setVipInputPin,
   onUnlockVipSubmit,
@@ -241,34 +252,70 @@ export function PublicModals({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {samples
-                .filter(
-                  (s) =>
-                    s.isNew &&
-                    isShowcaseSample(s) &&
-                    !isSampleLockedForVisitor(s)
-                )
-                .slice(0, 3)
-                .map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={(e) => onOpenSkillShopFromCard(s, e)}
-                    aria-label={`Chọn mẫu mới ${s.code} ${s.title}`}
-                    className="rounded-2xl overflow-hidden border border-white/15 bg-black/40 cursor-pointer text-left"
-                  >
-                    <div className="w-full aspect-[9/16]">
-                      <CultivationSampleViewport sample={s} />
+            {(() => {
+              const unlockedShowcase = samples.filter(
+                (s) => isShowcaseSample(s) && !isSampleLockedForVisitor(s)
+              );
+              const flaggedNew = unlockedShowcase.filter((s) => s.isNew);
+              const featuredNewSamples = (
+                flaggedNew.length > 0 ? flaggedNew : unlockedShowcase
+              ).slice(0, 3);
+
+              if (featuredNewSamples.length === 0 && samplesLoading) {
+                return (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-2">
+                      {[0, 1, 2].map((idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-2xl overflow-hidden border border-white/10 bg-black/40 animate-pulse"
+                        >
+                          <div className="w-full aspect-[9/16] bg-white/10" />
+                          <div className="p-2 flex justify-center">
+                            <div className="h-2.5 w-8 rounded-full bg-white/15" />
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                    <div className="p-1.5 text-center">
-                      <p className="text-[10px] font-bold text-[#fde68a] truncate">
-                        {s.code}
-                      </p>
-                    </div>
-                  </button>
-                ))}
-            </div>
+                    <p className="text-center text-[11px] text-slate-300">
+                      Đang tải các mẫu mới nhất...
+                    </p>
+                  </div>
+                );
+              }
+
+              if (featuredNewSamples.length === 0) {
+                return (
+                  <p className="text-center text-xs text-slate-300 py-3">
+                    Hiện chưa có mẫu mới công khai — bấm bên dưới để xem toàn bộ
+                    Tàng Ảnh.
+                  </p>
+                );
+              }
+
+              return (
+                <div className="grid grid-cols-3 gap-2">
+                  {featuredNewSamples.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={(e) => onOpenSkillShopFromCard(s, e)}
+                      aria-label={`Chọn mẫu mới ${s.code} ${s.title}`}
+                      className="rounded-2xl overflow-hidden border border-white/15 bg-black/40 cursor-pointer text-left"
+                    >
+                      <div className="w-full aspect-[9/16]">
+                        <CultivationSampleViewport sample={s} />
+                      </div>
+                      <div className="p-1.5 text-center">
+                        <p className="text-[10px] font-bold text-[#fde68a] truncate">
+                          {s.code}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
 
             <button
               type="button"
@@ -423,6 +470,18 @@ export function PublicModals({
                     <p className="text-[11px] text-slate-300">
                       {ord.serviceName} • {ord.vibe} • Khung {ord.aspect}
                     </p>
+                    {Array.isArray(ord.codes) && ord.codes.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {ord.codes.map((c, idx) => (
+                          <span
+                            key={`${c}_${idx}`}
+                            className="px-2 py-0.5 rounded-full bg-[#2a1019] border border-[#e6be70]/40 text-[10px] text-[#fde68a]"
+                          >
+                            🦋 {c}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -956,10 +1015,21 @@ export function PublicModals({
                   <p className="text-white">
                     <strong>Tik / FB / Dis:</strong> {mintedTicket.contact}
                   </p>
-                  <p className="text-[#fde68a]">
-                    <strong>Các skill đã chọn ({mintedTicket.qty} mẫu):</strong>{' '}
-                    {mintedTicket.codes.join(', ')}
-                  </p>
+                  <div className="space-y-1">
+                    <p className="text-[#fde68a] font-semibold">
+                      Các skill đã chọn ({mintedTicket.qty} mẫu):
+                    </p>
+                    <ul className="space-y-1">
+                      {mintedTicket.codes.map((codeLabel, idx) => (
+                        <li
+                          key={`${codeLabel}_${idx}`}
+                          className="px-2.5 py-1 rounded-xl bg-black/40 border border-[#e6be70]/25 text-[11px] text-[#fff7e8]"
+                        >
+                          🦋 {codeLabel}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                   <p className="text-base font-bold text-[#fde68a]">
                     Tạm tính: ~{mintedTicket.priceDisplay}
                   </p>
@@ -1038,10 +1108,16 @@ export function PublicModals({
                           >
                             {picked ? '✓ 1/1' : '+ Chọn'}
                           </span>
+                          <span className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#2a1019]/90 border border-[#e6be70]/60 text-[9px] font-bold text-[#fde68a]">
+                            {formatSamplePrice(s.price)}
+                          </span>
                         </div>
-                        <div className="p-1.5 bg-black/50 text-center">
+                        <div className="p-1.5 bg-black/50 text-center space-y-0.5">
                           <p className="text-[10px] font-bold text-[#fde68a] truncate">
                             {s.code} • {s.category}
+                          </p>
+                          <p className="text-[9px] text-slate-300 truncate">
+                            {s.title}
                           </p>
                         </div>
                       </button>
@@ -1182,13 +1258,37 @@ export function PublicModals({
               </button>
             </div>
 
+            {fortuneLimitReached && (
+              <div className="rounded-2xl p-3 bg-rose-950/60 border border-rose-400/45 text-xs text-rose-100 space-y-1">
+                <p className="font-bold text-[#fde68a]">
+                  🌙 Đã hết {DAILY_FORTUNE_LIMIT}/{DAILY_FORTUNE_LIMIT} lượt gieo quẻ hôm nay
+                </p>
+                <p className="text-[11px] text-slate-200 leading-relaxed">
+                  Mỗi người có tối đa {DAILY_FORTUNE_LIMIT} lượt gieo quẻ mỗi ngày. Lượt mới sẽ tự động mở lại vào 00:00 ngày mai nhé!
+                </p>
+              </div>
+            )}
+
             {!fortuneSample ? (
-              <p className="text-xs text-slate-300 py-4">
-                Hiện Chủ Các chưa mở mẫu Code công khai nào trong ống xăm. Bạn
-                hãy ghé lại sau hoặc đặt Thĩnh Mẫu nhé!
-              </p>
+              !fortuneLimitReached && (
+                <p className="text-xs text-slate-300 py-4">
+                  Hiện Chủ Các chưa mở mẫu Code công khai nào trong ống xăm. Bạn
+                  hãy ghé lại sau hoặc đặt Thĩnh Mẫu nhé!
+                </p>
+              )
             ) : (
               <div className="space-y-3 text-xs">
+                {fortuneLimitReached ? (
+                  <p className="text-[11px] text-slate-300">
+                    Quẻ gần nhất bạn vừa rút hôm nay:
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[#fde68a] font-semibold">
+                    {remainingFortuneDraws > 0
+                      ? `✨ Còn ${remainingFortuneDraws}/${DAILY_FORTUNE_LIMIT} lượt gieo quẻ hôm nay`
+                      : `🌙 Đây là lượt gieo cuối cùng hôm nay (0/${DAILY_FORTUNE_LIMIT})`}
+                  </p>
+                )}
                 <div className="w-36 mx-auto aspect-[9/16] rounded-2xl overflow-hidden border border-[#e6be70]/50">
                   <CultivationSampleViewport sample={fortuneSample} enableAudio />
                 </div>

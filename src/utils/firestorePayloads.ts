@@ -112,6 +112,10 @@ export function buildSampleFirestoreFields(sample: SampleItem) {
     0,
     Math.min(10000000, Math.floor(Number(sample.likes) || 0))
   );
+  const safePrice = Math.max(
+    0,
+    Math.min(100000, Math.floor(Number(sample.price) || 0))
+  );
   const codeType = sanitizeCodeType(sample.codeType);
   const qrUrls = Array.isArray(sample.qrUrls)
     ? sample.qrUrls
@@ -130,6 +134,7 @@ export function buildSampleFirestoreFields(sample: SampleItem) {
     software: truncateString(sample.software || '60fps', 100),
     desc: truncateString(sample.desc || '', 1000),
     likes: safeLikes,
+    price: safePrice,
     isNew: Boolean(sample.isNew),
     isDemo: Boolean(sample.isDemo),
     isPublic: true,

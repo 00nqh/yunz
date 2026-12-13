@@ -63,6 +63,7 @@ test('buildSampleFirestoreFields enforces blueprint caps and drops base64 URLs',
     software: 'AE',
     desc: 'D'.repeat(1500),
     likes: -5,
+    price: 18.7,
     isNew: true,
     isDemo: false,
     scene: 'lanterns',
@@ -82,6 +83,7 @@ test('buildSampleFirestoreFields enforces blueprint caps and drops base64 URLs',
   assert.equal(built.desc.length, 1000);
   assert.equal(built.duration, 600);
   assert.equal(built.likes, 0);
+  assert.equal(built.price, 18);
   assert.equal(built.isPublic, true);
   assert.equal(built.videoUrl, '');
   assert.deepEqual(built.qrUrls, ['https://cdn.example.com/qr1.png']);

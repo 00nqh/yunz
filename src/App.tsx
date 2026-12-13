@@ -82,22 +82,30 @@ import {
   uploadBlobToCloudinary,
 } from './utils/cloudinaryUpload';
 import {
+  DAILY_FORTUNE_LIMIT,
   calculateOrderEstimate,
   calculatePollPercentages,
   calculateSkillShopEstimate,
+  consumeFortuneDraw,
   filterSamples,
+  formatOrderSkillLabel,
+  formatSamplePrice,
+  getLocalDateKey,
   getNextSampleCode,
+  getRemainingFortuneDraws,
   isShowcaseSample,
   isValidExternalVideoUrl,
   lookupOrders,
   normalizeSettings,
   paginateSamples,
   resolveOrderStyle,
+  sanitizeSamplePrice,
   sanitizeSamplesForStorage,
   sortSamplesNewestFirst,
   validateJadeOrder,
   validateSkillShopOrder,
   validateVipPasscode,
+  type FortuneDailyState,
 } from './utils/logic';
 import {
   deleteMediaBlob,
@@ -150,8 +158,18 @@ export default function App() {
       safeGetStorage<SampleItem[]>('vdc_samples_v3', INITIAL_DEMO_SAMPLES)
     )
   );
-  const [cloudSamples, setCloudSamples] = useState<SampleItem[]>([]);
-  const [hasCloudSamples, setHasCloudSamples] = useState(false);
+  const [cloudSamples, setCloudSamples] = useState<SampleItem[]>(() =>
+    sortSamplesNewestFirst(
+      sanitizeSamplesForStorage(
+        safeGetStorage<SampleItem[]>('vdc_cloud_samples_cache_v1', [])
+      )
+    )
+  );
+  const [hasCloudSamples, setHasCloudSamples] = useState<boolean>(
+    () =>
+      safeGetStorage<SampleItem[]>('vdc_cloud_samples_cache_v1', []).length > 0
+  );
+  const [cloudSamplesLoaded, setCloudSamplesLoaded] = useState(false);
 
   const samples = useMemo<SampleItem[]>(() => {
     if (!hasCloudSamples || cloudSamples.length === 0) {
@@ -239,6 +257,14 @@ export default function App() {
   /* -------------------- MODAL CÔNG KHAI -------------------- */
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
   const [fortuneSample, setFortuneSample] = useState<SampleItem | null>(null);
+  const [fortuneLimitReached, setFortuneLimitReached] = useState(false);
+  const [fortuneDailyState, setFortuneDailyState] = useState<FortuneDailyState>(
+    () =>
+      safeGetStorage<FortuneDailyState>('vdc_fortune_daily_v1', {
+        dateKey: '',
+        count: 0,
+      })
+  );
 
   const [guestbookTab, setGuestbookTab] = useState<GuestbookTabType>('notes');
   const [guestNotes, setGuestNotes] = useState<GuestNote[]>(() =>
@@ -312,6 +338,7 @@ export default function App() {
   const [formTitle, setFormTitle] = useState('');
   const [formCategory, setFormCategory] = useState<string>(SAMPLE_CATEGORIES[0]);
   const [formAspect, setFormAspect] = useState<AspectRatioOption>('9:16');
+  const [formPrice, setFormPrice] = useState('');
   const [formSoftware, setFormSoftware] = useState('After Effects • 60fps');
   const [formDesc, setFormDesc] = useState('');
   const [formMode, setFormMode] = useState<SampleCodeType>('none');
@@ -515,6 +542,10 @@ export default function App() {
     () => safeSetStorage('vdc_hide_default_tracks_v1', hideDefaultTracks),
     [hideDefaultTracks]
   );
+  useEffect(
+    () => safeSetStorage('vdc_fortune_daily_v1', fortuneDailyState),
+    [fortuneDailyState]
+  );
 
   // Firebase Auth Readiness & Owner RBAC check
   useEffect(() => {
@@ -634,6 +665,7 @@ export default function App() {
               software: String(d.software || '60fps'),
               desc: String(d.desc || ''),
               likes: Number(d.likes) || 0,
+              price: Number(d.price) || 0,
               isNew: Boolean(d.isNew),
               isDemo: Boolean(d.isDemo),
               scene: (d.scene || 'lanterns') as SampleItem['scene'],
@@ -650,10 +682,17 @@ export default function App() {
               createdAtMs: timestampToMs(d.createdAt),
             };
           });
-        setCloudSamples(sortSamplesNewestFirst(list));
-        setHasCloudSamples(list.length > 0);
+        const sorted = sortSamplesNewestFirst(list);
+        setCloudSamples(sorted);
+        setHasCloudSamples(sorted.length > 0);
+        setCloudSamplesLoaded(true);
+        safeSetStorage(
+          'vdc_cloud_samples_cache_v1',
+          sanitizeSamplesForStorage(sorted)
+        );
       },
       (error) => {
+        setCloudSamplesLoaded(true);
         handleFirestoreError(error, OperationType.LIST, 'samples');
       }
     );
@@ -1219,14 +1258,60 @@ export default function App() {
     [samples, isSampleLockedForVisitor]
   );
 
+  const remainingFortuneDraws = getRemainingFortuneDraws(
+    fortuneDailyState,
+    getLocalDateKey()
+  );
+
   const handleDrawFortuneSample = () => {
     if (publicCodeSamples.length === 0) {
+      setFortuneLimitReached(false);
       setFortuneSample(null);
       setActiveModal('fortuneSlip');
       return;
     }
-    const picked =
-      publicCodeSamples[Math.floor(Math.random() * publicCodeSamples.length)];
+
+    const todayKey = getLocalDateKey();
+    const currentRemaining = getRemainingFortuneDraws(
+      fortuneDailyState,
+      todayKey
+    );
+
+    if (currentRemaining <= 0) {
+      const lastToday =
+        fortuneDailyState.dateKey === todayKey && fortuneDailyState.lastSampleId
+          ? publicCodeSamples.find(
+              (s) => s.id === fortuneDailyState.lastSampleId
+            ) || null
+          : null;
+      setFortuneLimitReached(true);
+      setFortuneSample(lastToday);
+      setActiveModal('fortuneSlip');
+      triggerToast(
+        `🌙 Bạn đã hết ${DAILY_FORTUNE_LIMIT}/${DAILY_FORTUNE_LIMIT} lượt gieo quẻ hôm nay! Quay lại ngày mai nhé.`
+      );
+      return;
+    }
+
+    const pool =
+      publicCodeSamples.length > 1 &&
+      fortuneDailyState.dateKey === todayKey &&
+      fortuneDailyState.lastSampleId
+        ? publicCodeSamples.filter(
+            (s) => s.id !== fortuneDailyState.lastSampleId
+          )
+        : publicCodeSamples;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+
+    const result = consumeFortuneDraw(fortuneDailyState, todayKey, picked.id);
+    if (!result.allowed) {
+      setFortuneLimitReached(true);
+      setActiveModal('fortuneSlip');
+      return;
+    }
+
+    setFortuneDailyState(result.nextState);
+    setFortuneLimitReached(false);
     setFortuneSample(picked);
     setActiveModal('fortuneSlip');
   };
@@ -1266,8 +1351,8 @@ export default function App() {
   );
 
   const skillShopEstimateText = useMemo(
-    () => calculateSkillShopEstimate(selectedSkillObjects.length),
-    [selectedSkillObjects.length]
+    () => calculateSkillShopEstimate(selectedSkillObjects),
+    [selectedSkillObjects]
   );
 
   const handleMintSkillShopOrder = (e: React.FormEvent) => {
@@ -1294,7 +1379,7 @@ export default function App() {
       qty: selectedSkillObjects.length,
       vibe: 'Mỗi loại x1',
       aspect: '9:16',
-      codes: selectedSkillObjects.map((s) => `${s.code} (${s.title})`),
+      codes: selectedSkillObjects.map((s) => formatOrderSkillLabel(s)),
       needPrivacy: skillNeedPrivacy,
       idea:
         skillClientNote.trim() ||
@@ -1310,7 +1395,7 @@ export default function App() {
   );
 
   const handleToggleCodeInOrder = (sample: SampleItem) => {
-    const label = `${sample.code} (${sample.title})`;
+    const label = formatOrderSkillLabel(sample);
     setOrderCodes((prev) =>
       prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]
     );
@@ -1563,6 +1648,7 @@ export default function App() {
     setFormTitle('');
     setFormCategory(SAMPLE_CATEGORIES[0]);
     setFormAspect('9:16');
+    setFormPrice('');
     setFormSoftware('After Effects • 60fps');
     setFormDesc('');
     setFormMode('none');
@@ -1732,6 +1818,7 @@ export default function App() {
         software: formSoftware.trim() || '60fps',
         desc: formDesc.trim(),
         likes: existing ? existing.likes || 0 : 1,
+        price: sanitizeSamplePrice(formPrice),
         isNew: true,
         isDemo:
           existing && !pendingVideoFile && !cleanExternalVideoUrl
@@ -1812,6 +1899,7 @@ export default function App() {
     setFormAspect(
       s.aspect === '16:9' || s.aspect === '4:3' ? s.aspect : '9:16'
     );
+    setFormPrice(s.price && s.price > 0 ? String(Math.floor(s.price)) : '');
     setFormSoftware(s.software || '60fps');
     setFormDesc(s.desc || '');
     setFormMode(s.codeType || (s.locked ? 'vip_locked' : 'none'));
@@ -1825,6 +1913,38 @@ export default function App() {
     setPendingQrFiles([]);
     setDetectedDuration(s.duration || 3.0);
     setStudioTab('upload');
+  };
+
+  const handleQuickUpdateSamplePrice = async (
+    sample: SampleItem,
+    rawPrice: string
+  ) => {
+    const nextPrice = sanitizeSamplePrice(rawPrice);
+    try {
+      if (isOwnerUnlocked && sample.isCloudSynced) {
+        await updateDoc(doc(db, 'samples', sample.id), {
+          price: nextPrice,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setLocalSamples((prev) =>
+        prev.map((x) => (x.id === sample.id ? { ...x, price: nextPrice } : x))
+      );
+      setCloudSamples((prev) =>
+        prev.map((x) => (x.id === sample.id ? { ...x, price: nextPrice } : x))
+      );
+      triggerToast(
+        `💰 Đã cập nhật giá ${sample.code}: ${
+          nextPrice > 0 ? `${nextPrice}k` : 'Mặc định 5–7k'
+        }`
+      );
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `samples/${sample.id}`
+      );
+    }
   };
 
   const handleDeleteSample = async (sample: SampleItem) => {
@@ -2294,8 +2414,19 @@ export default function App() {
       return;
     }
 
+    const normalizeSocialLink = (raw: string | undefined): string => {
+      const clean = String(raw || '').trim();
+      if (!clean || clean === '#') return '#';
+      if (/^data:/i.test(clean) || /^javascript:/i.test(clean)) return '#';
+      if (/^https?:\/\//i.test(clean)) return clean.slice(0, 500);
+      return `https://${clean}`.slice(0, 500);
+    };
+
     const nextSettings: PavilionSettings = {
       ...settingsDraft,
+      socialTiktok: normalizeSocialLink(settingsDraft.socialTiktok),
+      socialFacebook: normalizeSocialLink(settingsDraft.socialFacebook),
+      socialDiscord: normalizeSocialLink(settingsDraft.socialDiscord),
       discordWebhook: cleanWebhook,
       cloudinaryCloudName: sanitizedCloud.cloudName,
       cloudinaryUploadPreset: sanitizedCloud.uploadPreset,
@@ -2455,15 +2586,30 @@ export default function App() {
               aria-label="Mạng xã hội"
               className="flex items-center gap-4 text-xs text-slate-200/90 mt-8 drop-shadow"
             >
-              <a href={settings.socialDiscord} className="hover:text-[#fde68a]">
+              <a
+                href={settings.socialDiscord || '#'}
+                target={/^https?:\/\//i.test(settings.socialDiscord || '') ? '_blank' : undefined}
+                rel={/^https?:\/\//i.test(settings.socialDiscord || '') ? 'noopener noreferrer' : undefined}
+                className="hover:text-[#fde68a]"
+              >
                 Discord
               </a>
               <span aria-hidden="true">|</span>
-              <a href={settings.socialFacebook} className="hover:text-[#fde68a]">
+              <a
+                href={settings.socialFacebook || '#'}
+                target={/^https?:\/\//i.test(settings.socialFacebook || '') ? '_blank' : undefined}
+                rel={/^https?:\/\//i.test(settings.socialFacebook || '') ? 'noopener noreferrer' : undefined}
+                className="hover:text-[#fde68a]"
+              >
                 Facebook
               </a>
               <span aria-hidden="true">|</span>
-              <a href={settings.socialTiktok} className="hover:text-[#fde68a]">
+              <a
+                href={settings.socialTiktok || '#'}
+                target={/^https?:\/\//i.test(settings.socialTiktok || '') ? '_blank' : undefined}
+                rel={/^https?:\/\//i.test(settings.socialTiktok || '') ? 'noopener noreferrer' : undefined}
+                className="hover:text-[#fde68a]"
+              >
                 TikTok
               </a>
             </nav>
@@ -2700,16 +2846,32 @@ export default function App() {
                   Gieo Quẻ Nhận Code
                 </h2>
                 <p className="text-[11px] text-slate-300">
-                  Thử vận may rút ngẫu nhiên các mẫu Skill / Preset QR & Link
-                  DRV do Chủ Các chia sẻ ({publicCodeSamples.length} mẫu đang
-                  mở).
+                  Thử vận may rút ngẫu nhiên các code được share công khai (
+                  {publicCodeSamples.length} mẫu đang mở).
+                </p>
+                <p
+                  className={`text-[11px] font-semibold ${
+                    remainingFortuneDraws > 0
+                      ? 'text-[#fde68a]'
+                      : 'text-rose-300'
+                  }`}
+                >
+                  {remainingFortuneDraws > 0
+                    ? `✨ Còn ${remainingFortuneDraws}/${DAILY_FORTUNE_LIMIT} lượt gieo quẻ hôm nay`
+                    : `🌙 Đã dùng hết ${DAILY_FORTUNE_LIMIT}/${DAILY_FORTUNE_LIMIT} lượt hôm nay • Mở lại vào ngày mai`}
                 </p>
                 <button
                   type="button"
                   onClick={handleDrawFortuneSample}
-                  className={`px-6 py-2.5 rounded-full text-xs font-bold cursor-pointer ${theme.primaryBtn}`}
+                  className={`px-6 py-2.5 rounded-full text-xs font-bold cursor-pointer ${
+                    remainingFortuneDraws > 0
+                      ? theme.primaryBtn
+                      : 'bg-white/10 border border-white/15 text-slate-300 hover:bg-white/15'
+                  }`}
                 >
-                  🎲 Lắc Ống Xăm Nhận Code
+                  {remainingFortuneDraws > 0
+                    ? '🎲 Lắc Ống Xăm Nhận Code'
+                    : '🔒 Hết lượt hôm nay'}
                 </button>
               </section>
 
@@ -2945,6 +3107,12 @@ export default function App() {
                                 <span>{s.likes || 0}</span>
                               </button>
 
+                              {s.price && s.price > 0 ? (
+                                <span className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#2a1019]/90 border border-[#e6be70]/60 text-[8px] font-bold text-[#fde68a]">
+                                  {formatSamplePrice(s.price)}
+                                </span>
+                              ) : null}
+
                               <span className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[8px] text-slate-200">
                                 {s.duration}s
                               </span>
@@ -3009,21 +3177,27 @@ export default function App() {
             <footer className="pt-3 pb-8 text-center space-y-2 text-[11px] text-slate-400">
               <div className="flex items-center justify-center gap-4">
                 <a
-                  href={settings.socialTiktok}
+                  href={settings.socialTiktok || '#'}
+                  target={/^https?:\/\//i.test(settings.socialTiktok || '') ? '_blank' : undefined}
+                  rel={/^https?:\/\//i.test(settings.socialTiktok || '') ? 'noopener noreferrer' : undefined}
                   className="hover:text-[#fde68a]"
                 >
                   TikTok
                 </a>
                 <span aria-hidden="true">•</span>
                 <a
-                  href={settings.socialFacebook}
+                  href={settings.socialFacebook || '#'}
+                  target={/^https?:\/\//i.test(settings.socialFacebook || '') ? '_blank' : undefined}
+                  rel={/^https?:\/\//i.test(settings.socialFacebook || '') ? 'noopener noreferrer' : undefined}
                   className="hover:text-[#fde68a]"
                 >
                   Facebook
                 </a>
                 <span aria-hidden="true">•</span>
                 <a
-                  href={settings.socialDiscord}
+                  href={settings.socialDiscord || '#'}
+                  target={/^https?:\/\//i.test(settings.socialDiscord || '') ? '_blank' : undefined}
+                  rel={/^https?:\/\//i.test(settings.socialDiscord || '') ? 'noopener noreferrer' : undefined}
                   className="hover:text-[#fde68a]"
                 >
                   Discord
@@ -3198,6 +3372,9 @@ export default function App() {
             skillError={skillError}
             onMintSkillShopOrder={handleMintSkillShopOrder}
             fortuneSample={fortuneSample}
+            fortuneLimitReached={fortuneLimitReached}
+            remainingFortuneDraws={remainingFortuneDraws}
+            samplesLoading={!cloudSamplesLoaded && samples.length === 0}
             vipInputPin={vipInputPin}
             setVipInputPin={setVipInputPin}
             onUnlockVipSubmit={handleUnlockVipSubmit}
@@ -3226,6 +3403,8 @@ export default function App() {
             setFormCategory={setFormCategory}
             formAspect={formAspect}
             setFormAspect={setFormAspect}
+            formPrice={formPrice}
+            setFormPrice={setFormPrice}
             formMode={formMode}
             setFormMode={setFormMode}
             formDrvUrl={formDrvUrl}
@@ -3246,6 +3425,7 @@ export default function App() {
             samples={samples}
             onPurgeDemos={handlePurgeDemos}
             onStartEditSample={handleStartEditSample}
+            onQuickUpdateSamplePrice={handleQuickUpdateSamplePrice}
             onDeleteSample={handleDeleteSample}
             pollTitleDraft={pollTitleDraft}
             setPollTitleDraft={setPollTitleDraft}

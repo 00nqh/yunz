@@ -56,6 +56,7 @@
         "software": { "type": "string", "maxLength": 100 },
         "desc": { "type": "string", "maxLength": 1000 },
         "likes": { "type": "integer" },
+        "price": { "type": "integer", "description": "Optional per-skill price in thousands of VND (k); 0 or omitted uses default 5-7k range" },
         "isNew": { "type": "boolean" },
         "isDemo": { "type": "boolean" },
         "isPublic": { "type": "boolean" },
