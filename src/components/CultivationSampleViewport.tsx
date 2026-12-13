@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Lock } from 'lucide-react';
+import { Lock, Volume2, VolumeX } from 'lucide-react';
 import type { SampleScene } from '../types';
 import { loadMediaBlob, safeRevokeObjectUrl } from '../utils/storage';
 import { sharedVideoCoordinator } from '../utils/videoPlaybackManager';
@@ -20,6 +20,7 @@ interface CultivationSampleViewportProps {
   videoUrl?: string;
   idbVideoKey?: string;
   idbThumbKey?: string;
+  enableAudio?: boolean;
 }
 
 export function CultivationSampleViewport({
@@ -28,6 +29,7 @@ export function CultivationSampleViewport({
   videoUrl = '',
   idbVideoKey = '',
   idbThumbKey = '',
+  enableAudio = false,
 }: CultivationSampleViewportProps) {
   const slotId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -42,13 +44,28 @@ export function CultivationSampleViewport({
   const hasRealVideo = Boolean(externalUrl || resolvedIdbVideoKey);
   const canRequestPlayback = hasRealVideo && !locked;
 
-  const [inView, setInView] = useState(false);
-  const [canPlayVideo, setCanPlayVideo] = useState(false);
+  const [inView, setInView] = useState(enableAudio);
+  const [canPlayVideo, setCanPlayVideo] = useState(
+    enableAudio && canRequestPlayback
+  );
+  const [isAudioMuted, setIsAudioMuted] = useState(!enableAudio);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const [activeBlobUrl, setActiveBlobUrl] = useState('');
   const [thumbUrl, setThumbUrl] = useState('');
 
+  useEffect(() => {
+    setIsAudioMuted(!enableAudio);
+    setAudioBlocked(false);
+  }, [enableAudio, sample?.id, externalUrl]);
+
   // Observe viewport intersection for both real videos and procedural canvases
   useEffect(() => {
+    if (enableAudio) {
+      setInView(true);
+      setCanPlayVideo(canRequestPlayback);
+      return;
+    }
+
     const el = containerRef.current;
     if (!el) return;
 
@@ -98,7 +115,7 @@ export function CultivationSampleViewport({
       }
       setCanPlayVideo(false);
     };
-  }, [slotId, canRequestPlayback]);
+  }, [slotId, canRequestPlayback, enableAudio]);
 
   // Load lightweight JPEG thumbnail Blob from IndexedDB and revoke on unmount
   useEffect(() => {
@@ -162,11 +179,24 @@ export function CultivationSampleViewport({
     const v = videoRef.current;
     if (!v || !activeVideoSrc) return;
 
+    let cancelled = false;
     const tryPlay = () => {
+      v.muted = !enableAudio;
       const p = v.play();
       if (p && typeof p.catch === 'function') {
         p.catch(() => {
-          // Bỏ qua nếu trình duyệt chặn autoplay tạm thời
+          if (cancelled) return;
+          if (enableAudio) {
+            // Fallback to muted playback if Safari/Chrome blocks unmuted autoplay,
+            // and expose the tap-to-unmute control.
+            v.muted = true;
+            setIsAudioMuted(true);
+            setAudioBlocked(true);
+            const mutedPlay = v.play();
+            if (mutedPlay && typeof mutedPlay.catch === 'function') {
+              mutedPlay.catch(() => {});
+            }
+          }
         });
       }
     };
@@ -174,11 +204,25 @@ export function CultivationSampleViewport({
     tryPlay();
 
     return () => {
+      cancelled = true;
       v.pause();
       v.removeAttribute('src');
       v.load();
     };
-  }, [activeVideoSrc]);
+  }, [activeVideoSrc, enableAudio]);
+
+  const handleToggleAudio = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    const nextMuted = !isAudioMuted;
+    v.muted = nextMuted;
+    setIsAudioMuted(nextMuted);
+    setAudioBlocked(false);
+    const p = v.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {});
+    }
+  };
 
   // Procedural demo canvas (only runs RAF while visible in viewport and unlocked)
   useEffect(() => {
@@ -347,17 +391,39 @@ export function CultivationSampleViewport({
     >
       {hasRealVideo ? (
         activeVideoSrc ? (
-          <video
-            ref={videoRef}
-            src={activeVideoSrc}
-            poster={thumbUrl || undefined}
-            autoPlay
-            loop
-            muted
-            playsInline
-            preload="metadata"
-            className="w-full h-full object-cover"
-          />
+          <>
+            <video
+              ref={videoRef}
+              src={activeVideoSrc}
+              poster={thumbUrl || undefined}
+              autoPlay
+              loop
+              muted={enableAudio ? isAudioMuted : true}
+              playsInline
+              preload={enableAudio ? 'auto' : 'metadata'}
+              onClick={enableAudio ? handleToggleAudio : undefined}
+              className={`w-full h-full object-cover ${
+                enableAudio ? 'cursor-pointer' : ''
+              }`}
+            />
+            {enableAudio && (
+              <button
+                type="button"
+                aria-label={isAudioMuted ? 'Bật âm thanh video' : 'Tắt âm thanh video'}
+                onClick={handleToggleAudio}
+                className="absolute bottom-2 right-2 z-10 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/75 border border-[#e6be70]/70 text-[#fde68a] text-[10px] font-semibold cursor-pointer shadow-lg"
+              >
+                {isAudioMuted ? (
+                  <>
+                    <VolumeX className="w-3 h-3" />
+                    <span>{audioBlocked ? 'Bật tiếng' : 'Đang tắt'}</span>
+                  </>
+                ) : (
+                  <Volume2 className="w-3 h-3" />
+                )}
+              </button>
+            )}
+          </>
         ) : thumbUrl ? (
           <img
             src={thumbUrl}

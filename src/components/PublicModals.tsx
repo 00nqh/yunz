@@ -1190,7 +1190,7 @@ export function PublicModals({
             ) : (
               <div className="space-y-3 text-xs">
                 <div className="w-36 mx-auto aspect-[9/16] rounded-2xl overflow-hidden border border-[#e6be70]/50">
-                  <CultivationSampleViewport sample={fortuneSample} />
+                  <CultivationSampleViewport sample={fortuneSample} enableAudio />
                 </div>
                 <p className="font-bold text-sm text-[#fde68a]">
                   {fortuneSample.code} • {fortuneSample.title}
