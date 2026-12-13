@@ -288,3 +288,55 @@ export function getBackdropParticleCount(
   }
   return dense ? 28 : 18;
 }
+
+export function extractSampleTimestampFromId(id: string): number {
+  const match = String(id || '').match(/(\d{13})/);
+  if (!match) return 0;
+  const num = Number(match[1]);
+  return Number.isFinite(num) ? num : 0;
+}
+
+export function extractSampleCodeNumber(code: string): number {
+  const match = String(code || '').match(/(\d+)/);
+  if (!match) return 0;
+  const num = Number(match[1]);
+  return Number.isFinite(num) ? num : 0;
+}
+
+export function sortSamplesNewestFirst(samples: SampleItem[]): SampleItem[] {
+  return [...samples].sort((a, b) => {
+    const aDemo = Boolean(a.isDemo);
+    const bDemo = Boolean(b.isDemo);
+    if (aDemo !== bDemo) {
+      return aDemo ? 1 : -1;
+    }
+    if (aDemo && bDemo) {
+      return extractSampleCodeNumber(a.code) - extractSampleCodeNumber(b.code);
+    }
+
+    const aIdTs = extractSampleTimestampFromId(a.id);
+    const bIdTs = extractSampleTimestampFromId(b.id);
+    const aTime = aIdTs || a.createdAtMs || 0;
+    const bTime = bIdTs || b.createdAtMs || 0;
+    if (bTime !== aTime) {
+      return bTime - aTime;
+    }
+
+    const codeDiff =
+      extractSampleCodeNumber(b.code) - extractSampleCodeNumber(a.code);
+    if (codeDiff !== 0) {
+      return codeDiff;
+    }
+
+    return (b.createdAtMs || 0) - (a.createdAtMs || 0);
+  });
+}
+
+export function getNextSampleCode(samples: SampleItem[]): string {
+  const maxCode = samples.reduce(
+    (max, s) => Math.max(max, extractSampleCodeNumber(s.code)),
+    samples.length
+  );
+  return `#S${String(maxCode + 1).padStart(2, '0')}`;
+}
+

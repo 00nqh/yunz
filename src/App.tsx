@@ -86,6 +86,7 @@ import {
   calculatePollPercentages,
   calculateSkillShopEstimate,
   filterSamples,
+  getNextSampleCode,
   isShowcaseSample,
   isValidExternalVideoUrl,
   lookupOrders,
@@ -93,6 +94,7 @@ import {
   paginateSamples,
   resolveOrderStyle,
   sanitizeSamplesForStorage,
+  sortSamplesNewestFirst,
   validateJadeOrder,
   validateSkillShopOrder,
   validateVipPasscode,
@@ -153,7 +155,7 @@ export default function App() {
 
   const samples = useMemo<SampleItem[]>(() => {
     if (!hasCloudSamples || cloudSamples.length === 0) {
-      return localSamples;
+      return sortSamplesNewestFirst(localSamples);
     }
     const localById = new Map(localSamples.map((s) => [s.id, s]));
     const cloudIds = new Set<string>();
@@ -171,7 +173,7 @@ export default function App() {
     const localOnlyIdb = localSamples.filter(
       (ls) => !cloudIds.has(ls.id) && Boolean(ls.hasIdbVideo)
     );
-    return [...mergedCloud, ...localOnlyIdb];
+    return sortSamplesNewestFirst([...mergedCloud, ...localOnlyIdb]);
   }, [cloudSamples, hasCloudSamples, localSamples]);
 
   const [qrUrlsMap, setQrUrlsMap] = useState<Record<string, QrAsset[]>>({});
@@ -647,9 +649,8 @@ export default function App() {
               isCloudSynced: true,
               createdAtMs: timestampToMs(d.createdAt),
             };
-          })
-          .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-        setCloudSamples(list);
+          });
+        setCloudSamples(sortSamplesNewestFirst(list));
         setHasCloudSamples(list.length > 0);
       },
       (error) => {
@@ -1619,10 +1620,7 @@ export default function App() {
       const id = existing
         ? existing.id
         : sanitizeFirestoreId(`sample_${Date.now()}`, 'sample');
-      const nextNumber = samples.length + 1;
-      const code = existing
-        ? existing.code
-        : `#S${String(nextNumber).padStart(2, '0')}`;
+      const code = existing ? existing.code : getNextSampleCode(samples);
 
       let hasIdbVideo = existing ? Boolean(existing.hasIdbVideo) : false;
       let hasIdbThumb = existing ? Boolean(existing.hasIdbThumb) : false;
@@ -2067,7 +2065,7 @@ export default function App() {
       return;
     }
 
-    const targets = [...localUnsyncedSamples];
+    const targets = [...localUnsyncedSamples].reverse();
     const syncPollToo = hasUnsyncedPollVideos;
     const totalTasks = targets.length + (syncPollToo ? 1 : 0);
     if (totalTasks === 0) {

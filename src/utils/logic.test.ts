@@ -7,6 +7,7 @@ import {
   calculateSkillShopEstimate,
   filterSamples,
   getBackdropParticleCount,
+  getNextSampleCode,
   hashSecretPin,
   isShowcaseSample,
   isValidExternalVideoUrl,
@@ -16,6 +17,7 @@ import {
   parseGuideBlocks,
   resolveOrderStyle,
   sanitizeSamplesForStorage,
+  sortSamplesNewestFirst,
   validateJadeOrder,
   validateSkillShopOrder,
   validateVipPasscode,
@@ -273,3 +275,53 @@ test('getBackdropParticleCount reduces particle count significantly on mobile sc
   assert.ok(mobileAmbient < desktopAmbient);
   assert.ok(mobileAmbient <= 10);
 });
+
+test('sortSamplesNewestFirst puts newest uploaded samples at the top even after reversed bulk cloud sync', () => {
+  const olderUploadedLaterSynced = {
+    ...INITIAL_DEMO_SAMPLES[0],
+    id: 'sample_1770000001000',
+    code: '#S07',
+    isDemo: false,
+    createdAtMs: 1779999999000, // synced later during bulk upload
+  };
+  const newestUploadedFirstSynced = {
+    ...INITIAL_DEMO_SAMPLES[0],
+    id: 'sample_1770000074000',
+    code: '#S74',
+    isDemo: false,
+    createdAtMs: 1779999991000, // synced earlier during bulk upload
+  };
+  const middleSample = {
+    ...INITIAL_DEMO_SAMPLES[0],
+    id: 'sample_1770000030000',
+    code: '#S30',
+    isDemo: false,
+    createdAtMs: 1779999995000,
+  };
+  const demoSample = {
+    ...INITIAL_DEMO_SAMPLES[0],
+    isDemo: true,
+    createdAtMs: 1780000000000,
+  };
+
+  const sorted = sortSamplesNewestFirst([
+    demoSample,
+    olderUploadedLaterSynced,
+    middleSample,
+    newestUploadedFirstSynced,
+  ]);
+
+  assert.deepEqual(
+    sorted.map((s) => s.code),
+    ['#S74', '#S30', '#S07', '#S01']
+  );
+});
+
+test('getNextSampleCode increments above the highest existing sample code number', () => {
+  const list = [
+    { ...INITIAL_DEMO_SAMPLES[0], code: '#S74' },
+    { ...INITIAL_DEMO_SAMPLES[1], code: '#S12' },
+  ];
+  assert.equal(getNextSampleCode(list), '#S75');
+});
+
