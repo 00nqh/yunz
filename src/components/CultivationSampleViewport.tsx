@@ -1,28 +1,183 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import type { SampleScene } from '../types';
+import { loadMediaBlob, safeRevokeObjectUrl } from '../utils/storage';
+import { sharedVideoCoordinator } from '../utils/videoPlaybackManager';
 
 export interface SampleViewportInput {
+  id?: string;
   scene?: SampleScene;
   duration?: number;
   videoUrl?: string;
+  hasIdbVideo?: boolean;
+  hasIdbThumb?: boolean;
 }
 
 interface CultivationSampleViewportProps {
   sample?: SampleViewportInput;
   locked?: boolean;
   videoUrl?: string;
+  idbVideoKey?: string;
+  idbThumbKey?: string;
 }
 
 export function CultivationSampleViewport({
   sample,
   locked = false,
   videoUrl = '',
+  idbVideoKey = '',
+  idbThumbKey = '',
 }: CultivationSampleViewportProps) {
+  const slotId = useId();
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
+  const externalUrl = videoUrl || sample?.videoUrl || '';
+  const resolvedIdbVideoKey =
+    idbVideoKey || (sample?.hasIdbVideo && sample?.id ? `video_${sample.id}` : '');
+  const resolvedIdbThumbKey =
+    idbThumbKey || (sample?.hasIdbThumb && sample?.id ? `thumb_${sample.id}` : '');
+  const hasRealVideo = Boolean(externalUrl || resolvedIdbVideoKey);
+  const canRequestPlayback = hasRealVideo && !locked;
+
+  const [inView, setInView] = useState(false);
+  const [canPlayVideo, setCanPlayVideo] = useState(false);
+  const [activeBlobUrl, setActiveBlobUrl] = useState('');
+  const [thumbUrl, setThumbUrl] = useState('');
+
+  // Observe viewport intersection for both real videos and procedural canvases
   useEffect(() => {
-    if (videoUrl || sample?.videoUrl) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    if (canRequestPlayback) {
+      sharedVideoCoordinator.register(slotId, (granted) => {
+        setCanPlayVideo(granted);
+      });
+    } else {
+      setCanPlayVideo(false);
+    }
+
+    if (typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      if (canRequestPlayback) {
+        sharedVideoCoordinator.setVisibility(slotId, true, 1);
+      }
+      return () => {
+        if (canRequestPlayback) {
+          sharedVideoCoordinator.unregister(slotId);
+        }
+      };
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const visible = entry.isIntersecting && entry.intersectionRatio > 0.05;
+        setInView(visible);
+        if (canRequestPlayback) {
+          sharedVideoCoordinator.setVisibility(
+            slotId,
+            visible,
+            entry.intersectionRatio
+          );
+        }
+      },
+      { threshold: [0, 0.15, 0.5, 0.85], rootMargin: '40px 0px' }
+    );
+
+    observer.observe(el);
+
+    return () => {
+      observer.disconnect();
+      if (canRequestPlayback) {
+        sharedVideoCoordinator.unregister(slotId);
+      }
+      setCanPlayVideo(false);
+    };
+  }, [slotId, canRequestPlayback]);
+
+  // Load lightweight JPEG thumbnail Blob from IndexedDB and revoke on unmount
+  useEffect(() => {
+    if (!resolvedIdbThumbKey) {
+      setThumbUrl('');
+      return;
+    }
+    let cancelled = false;
+    let createdUrl = '';
+
+    void (async () => {
+      const blob = await loadMediaBlob(resolvedIdbThumbKey);
+      if (cancelled || !blob) return;
+      createdUrl = URL.createObjectURL(blob);
+      setThumbUrl(createdUrl);
+    })();
+
+    return () => {
+      cancelled = true;
+      safeRevokeObjectUrl(createdUrl);
+      setThumbUrl('');
+    };
+  }, [resolvedIdbThumbKey]);
+
+  // Load IndexedDB video Blob ONLY while granted an active playback slot;
+  // immediately revoke ObjectURL when leaving view or exceeding the 3-video cap
+  useEffect(() => {
+    if (!canPlayVideo || !resolvedIdbVideoKey || externalUrl) {
+      setActiveBlobUrl((prev) => {
+        safeRevokeObjectUrl(prev);
+        return '';
+      });
+      return;
+    }
+
+    let cancelled = false;
+    let createdUrl = '';
+
+    void (async () => {
+      const blob = await loadMediaBlob(resolvedIdbVideoKey);
+      if (cancelled || !blob) return;
+      createdUrl = URL.createObjectURL(blob);
+      setActiveBlobUrl(createdUrl);
+    })();
+
+    return () => {
+      cancelled = true;
+      safeRevokeObjectUrl(createdUrl);
+      setActiveBlobUrl('');
+    };
+  }, [canPlayVideo, resolvedIdbVideoKey, externalUrl]);
+
+  const activeVideoSrc = canPlayVideo ? externalUrl || activeBlobUrl : '';
+
+  // Explicitly manage Safari video element playback & decoder release
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !activeVideoSrc) return;
+
+    const tryPlay = () => {
+      const p = v.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          // Bỏ qua nếu trình duyệt chặn autoplay tạm thời
+        });
+      }
+    };
+
+    tryPlay();
+
+    return () => {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    };
+  }, [activeVideoSrc]);
+
+  // Procedural demo canvas (only runs RAF while visible in viewport and unlocked)
+  useEffect(() => {
+    if (hasRealVideo) return;
     const cvs = canvasRef.current;
     if (!cvs) return;
     const ctx = cvs.getContext('2d');
@@ -34,23 +189,12 @@ export function CultivationSampleViewport({
     let lastDraw = 0;
     const dur = Math.max(0.5, Number(sample?.duration) || 3.0);
     const scene = sample?.scene || 'lanterns';
-    const frameIntervalMs = 65;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    const frameIntervalMs = isMobile ? 95 : 65;
 
-    const draw = (now: number) => {
-      if (last === null) {
-        last = now;
-      }
-      if (lastDraw !== 0 && now - lastDraw < frameIntervalMs) {
-        raf = requestAnimationFrame(draw);
-        return;
-      }
-      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
-      last = now;
-      localT = (localT + dt) % dur;
-
+    const drawFrame = (p: number) => {
       const w = cvs.width;
       const h = cvs.height;
-      const p = Math.max(0, Math.min(1, localT / dur));
       const tau = Math.PI * 2;
       const ang = p * tau;
       const beat = Math.pow(Math.max(0, Math.sin(ang)), 4);
@@ -140,7 +284,8 @@ export function CultivationSampleViewport({
 
         for (let i = 0; i < 9; i++) {
           const a = ang + (i / 9) * tau;
-          const rad = Math.min(w, h) * (0.14 + (((p + i / 9) % 1 + 1) % 1) * 0.28);
+          const rad =
+            Math.min(w, h) * (0.14 + (((p + i / 9) % 1 + 1) % 1) * 0.28);
           const x = w * 0.5 + Math.cos(a) * rad;
           const y = h * 0.5 + Math.sin(a) * rad;
           ctx.fillStyle = 'rgba(255, 226, 154, 0.88)';
@@ -151,6 +296,33 @@ export function CultivationSampleViewport({
       }
 
       ctx.restore();
+    };
+
+    // Always render one crisp static poster frame immediately
+    drawFrame(0.18);
+
+    // Pause animation loop completely when scrolled out of view or locked
+    if (!inView || locked) {
+      return;
+    }
+
+    const draw = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      if (last === null) {
+        last = now;
+      }
+      if (lastDraw !== 0 && now - lastDraw < frameIntervalMs) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+      last = now;
+      localT = (localT + dt) % dur;
+      const p = Math.max(0, Math.min(1, localT / dur));
+      drawFrame(p);
       lastDraw = performance.now();
       raf = requestAnimationFrame(draw);
     };
@@ -159,37 +331,59 @@ export function CultivationSampleViewport({
     return () => {
       if (raf !== null) cancelAnimationFrame(raf);
     };
-  }, [sample?.duration, sample?.scene, sample?.videoUrl, videoUrl]);
-
-  const resolvedSrc = videoUrl || sample?.videoUrl || '';
+  }, [hasRealVideo, inView, locked, sample?.duration, sample?.scene]);
 
   return (
-    <div className="relative w-full h-full bg-black overflow-hidden flex items-center justify-center">
-      {resolvedSrc ? (
-        <video
-          src={resolvedSrc}
-          autoPlay
-          loop
-          muted
-          playsInline
-          className={`w-full h-full object-cover ${
-            locked ? 'blur-xl scale-110 opacity-35' : ''
-          }`}
-        />
+    <div
+      ref={containerRef}
+      data-in-view={inView ? 'true' : 'false'}
+      data-video-active={activeVideoSrc ? 'true' : 'false'}
+      className="relative w-full h-full bg-black overflow-hidden flex items-center justify-center"
+    >
+      {hasRealVideo ? (
+        activeVideoSrc ? (
+          <video
+            ref={videoRef}
+            src={activeVideoSrc}
+            poster={thumbUrl || undefined}
+            autoPlay
+            loop
+            muted
+            playsInline
+            preload="metadata"
+            className="w-full h-full object-cover"
+          />
+        ) : thumbUrl ? (
+          <img
+            src={thumbUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className={`w-full h-full object-cover ${locked ? 'opacity-25' : ''}`}
+          />
+        ) : (
+          <div
+            className={`w-full h-full bg-gradient-to-b from-[#1a0d17] via-[#120811] to-[#26111c] flex flex-col items-center justify-center p-2 text-center ${
+              locked ? 'opacity-25' : ''
+            }`}
+          >
+            <span className="w-8 h-8 rounded-full border border-[#e6be70]/50 bg-black/45 flex items-center justify-center text-xs text-[#fde68a]">
+              ▶
+            </span>
+          </div>
+        )
       ) : (
         <canvas
           ref={canvasRef}
           width={135}
           height={240}
           aria-hidden="true"
-          className={`w-full h-full object-cover ${
-            locked ? 'blur-xl scale-110 opacity-35' : ''
-          }`}
+          className={`w-full h-full object-cover ${locked ? 'opacity-25' : ''}`}
         />
       )}
 
       {locked && (
-        <div className="absolute inset-0 bg-black/65 backdrop-blur-md flex flex-col items-center justify-center p-2 text-center">
+        <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center p-2 text-center">
           <div className="w-8 h-8 rounded-full border border-[#e6be70] bg-[#c83e4d]/30 flex items-center justify-center text-[#fde68a] mb-1">
             <Lock className="w-3.5 h-3.5" />
           </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ThemeMode } from '../types';
+import { getBackdropParticleCount } from '../utils/logic';
 
 interface CelestialBackdropCanvasProps {
   mode: ThemeMode;
@@ -563,8 +564,9 @@ export function CelestialBackdropCanvas({
         };
       };
 
-      const isSmallScreen = (cvs.width || window.innerWidth) < 640;
-      const totalLanterns = isSmallScreen ? 210 : 320;
+      const vw = cvs.width || window.innerWidth;
+      const isMobileSplash = vw < 768;
+      const totalLanterns = getBackdropParticleCount(vw, true, dense);
       const lanterns = Array.from({ length: totalLanterns }, (_, i) =>
         createLanternParticle(i, totalLanterns, true)
       );
@@ -834,10 +836,13 @@ export function CelestialBackdropCanvas({
 
       const startTime = performance.now();
       let lastSplashDraw = 0;
-      const splashIntervalMs = 34;
+      const splashIntervalMs = isMobileSplash ? 52 : 34;
 
       const renderSplash = (now: number) => {
-        if (lastSplashDraw !== 0 && now - lastSplashDraw < splashIntervalMs) {
+        if (
+          (typeof document !== 'undefined' && document.hidden) ||
+          (lastSplashDraw !== 0 && now - lastSplashDraw < splashIntervalMs)
+        ) {
           rafId = requestAnimationFrame(renderSplash);
           return;
         }
@@ -947,7 +952,9 @@ export function CelestialBackdropCanvas({
       };
     }
 
-    const count = dense ? 32 : 18;
+    const vw = cvs.width || window.innerWidth;
+    const isMobileAmbient = vw < 768;
+    const count = getBackdropParticleCount(vw, false, dense);
     const particles = Array.from({ length: count }, () => ({
       x: Math.random() * window.innerWidth,
       y: Math.random() * window.innerHeight,
@@ -957,11 +964,41 @@ export function CelestialBackdropCanvas({
       isButterfly: Math.random() > 0.62,
     }));
 
+    // Pre-bake ambient orb glow sprite once to avoid per-particle radial gradients each frame
+    const orbSprite = document.createElement('canvas');
+    orbSprite.width = 48;
+    orbSprite.height = 48;
+    const octx = orbSprite.getContext('2d');
+    if (octx) {
+      const grad = octx.createRadialGradient(24, 24, 1, 24, 24, 22);
+      if (isJade) {
+        grad.addColorStop(0, 'rgba(235, 252, 255, 0.9)');
+        grad.addColorStop(0.45, 'rgba(96, 195, 216, 0.42)');
+        grad.addColorStop(1, 'rgba(96, 195, 216, 0)');
+      } else {
+        grad.addColorStop(0, 'rgba(255, 245, 210, 0.92)');
+        grad.addColorStop(0.45, 'rgba(230, 162, 76, 0.48)');
+        grad.addColorStop(1, 'rgba(200, 62, 77, 0)');
+      }
+      octx.fillStyle = grad;
+      octx.beginPath();
+      octx.arc(24, 24, 22, 0, Math.PI * 2);
+      octx.fill();
+
+      octx.fillStyle = isJade ? '#dff9ff' : '#ffe2a8';
+      octx.beginPath();
+      octx.ellipse(24, 24, 5, 7, 0, 0, Math.PI * 2);
+      octx.fill();
+    }
+
     let lastAmbientDraw = 0;
-    const ambientIntervalMs = 65;
+    const ambientIntervalMs = isMobileAmbient ? 95 : 65;
 
     const render = (now: number) => {
-      if (lastAmbientDraw !== 0 && now - lastAmbientDraw < ambientIntervalMs) {
+      if (
+        (typeof document !== 'undefined' && document.hidden) ||
+        (lastAmbientDraw !== 0 && now - lastAmbientDraw < ambientIntervalMs)
+      ) {
         rafId = requestAnimationFrame(render);
         return;
       }
@@ -979,10 +1016,9 @@ export function CelestialBackdropCanvas({
           p.x = Math.random() * w;
         }
 
-        ctx.save();
-        ctx.translate(p.x, p.y);
-
         if (p.isButterfly) {
+          ctx.save();
+          ctx.translate(p.x, p.y);
           const wingScale = 0.45 + 0.55 * Math.abs(Math.sin(p.phase * 2.1));
           ctx.scale(wingScale, 1);
           ctx.fillStyle = isJade
@@ -992,29 +1028,17 @@ export function CelestialBackdropCanvas({
           ctx.arc(-p.size * 0.45, 0, p.size * 0.48, 0, Math.PI * 2);
           ctx.arc(p.size * 0.45, 0, p.size * 0.48, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
         } else {
-          const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, p.size * 2.4);
-          if (isJade) {
-            grad.addColorStop(0, 'rgba(235, 252, 255, 0.9)');
-            grad.addColorStop(0.45, 'rgba(96, 195, 216, 0.42)');
-            grad.addColorStop(1, 'rgba(96, 195, 216, 0)');
-          } else {
-            grad.addColorStop(0, 'rgba(255, 245, 210, 0.92)');
-            grad.addColorStop(0.45, 'rgba(230, 162, 76, 0.48)');
-            grad.addColorStop(1, 'rgba(200, 62, 77, 0)');
-          }
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(0, 0, p.size * 2.4, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.fillStyle = isJade ? '#dff9ff' : '#ffe2a8';
-          ctx.beginPath();
-          ctx.ellipse(0, 0, p.size * 0.52, p.size * 0.72, 0, 0, Math.PI * 2);
-          ctx.fill();
+          const drawDim = p.size * 4.8;
+          ctx.drawImage(
+            orbSprite,
+            p.x - drawDim * 0.5,
+            p.y - drawDim * 0.5,
+            drawDim,
+            drawDim
+          );
         }
-
-        ctx.restore();
       });
 
       lastAmbientDraw = performance.now();

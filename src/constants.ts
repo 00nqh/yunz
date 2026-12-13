@@ -8,6 +8,9 @@ import type {
   ThemeMode,
 } from './types';
 
+export const SHOWCASE_PAGE_SIZE = 6;
+export const MAX_CONCURRENT_VIDEOS = 3;
+
 export const FILTER_TAGS: readonly string[] = [
   'Tất cả',
   '🌟 Mới ra lò',

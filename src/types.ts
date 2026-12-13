@@ -54,6 +54,7 @@ export interface SampleItem {
   codeType: SampleCodeType;
   locked: boolean;
   hasIdbVideo?: boolean;
+  hasIdbThumb?: boolean;
   videoUrl?: string;
   qrKeys?: string[];
   drvUrl?: string;
@@ -81,6 +82,8 @@ export interface SkillPoll {
   rightAspect: string;
   leftHasCustomVideo: boolean;
   rightHasCustomVideo: boolean;
+  leftHasCustomThumb?: boolean;
+  rightHasCustomThumb?: boolean;
 }
 
 export interface OrderServiceOption {

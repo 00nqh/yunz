@@ -46,6 +46,8 @@ export interface AdminModalsProps {
   setFormDrvUrl: (v: string) => void;
   formVipPin: string;
   setFormVipPin: (v: string) => void;
+  formVideoUrl: string;
+  setFormVideoUrl: (v: string) => void;
   pendingVideoPreview: string;
   detectedDuration: number;
   onPickSampleVideoFile: (e: React.ChangeEvent<HTMLInputElement>) => void;
@@ -130,6 +132,8 @@ export function AdminModals({
   setFormDrvUrl,
   formVipPin,
   setFormVipPin,
+  formVideoUrl,
+  setFormVideoUrl,
   pendingVideoPreview,
   detectedDuration,
   onPickSampleVideoFile,
@@ -182,7 +186,7 @@ export function AdminModals({
           aria-label={
             ownerPinHash ? 'Xác Thực Chủ Các' : 'Thiết Lập Mật Lệnh Chủ Các'
           }
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-4"
         >
           <form
             onSubmit={onVerifyOrCreateOwnerPin}
@@ -234,7 +238,7 @@ export function AdminModals({
           role="dialog"
           aria-modal="true"
           aria-label="Động Phủ Chủ Các - Quản Trị"
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
         >
           <div
             className={`rounded-3xl p-4 sm:p-5 w-full max-w-lg max-h-[92vh] overflow-y-auto border shadow-2xl space-y-4 ${theme.cardBg}`}
@@ -308,7 +312,7 @@ export function AdminModals({
                     Chọn video mẫu (1~5s) từ Album thiết bị
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    Hỗ trợ .mp4, .mov, .webm • Hiển thị khung 9:16 bo góc
+                    Lưu dạng Blob IndexedDB + tự chụp ảnh bìa nhẹ cho Safari
                   </span>
                   <input
                     type="file"
@@ -318,19 +322,39 @@ export function AdminModals({
                   />
                 </label>
 
-                {pendingVideoPreview && (
+                <div>
+                  <label
+                    htmlFor="admin-sample-video-url"
+                    className="block text-slate-300 mb-1"
+                  >
+                    Hoặc dán link video (.mp4) bên ngoài (nhẹ máy):
+                  </label>
+                  <input
+                    id="admin-sample-video-url"
+                    type="url"
+                    value={formVideoUrl}
+                    onChange={(e) => setFormVideoUrl(e.target.value)}
+                    placeholder="https://.../video.mp4"
+                    className={`w-full rounded-full px-3.5 py-2 text-white outline-none border ${theme.subCardBg}`}
+                  />
+                </div>
+
+                {(pendingVideoPreview || formVideoUrl.trim()) && (
                   <div className="rounded-2xl p-2.5 bg-black/40 border border-white/10 flex items-center gap-3">
                     <video
-                      src={pendingVideoPreview}
+                      src={pendingVideoPreview || formVideoUrl.trim()}
                       autoPlay
                       loop
                       muted
                       playsInline
+                      preload="metadata"
                       className="w-14 aspect-[9/16] object-cover rounded-xl bg-black"
                     />
                     <div className="text-[11px] space-y-0.5">
                       <p className="text-emerald-300 font-semibold">
-                        ✓ Thời lượng: {detectedDuration}s
+                        {pendingVideoPreview
+                          ? `✓ Tệp từ máy • Thời lượng: ${detectedDuration}s`
+                          : '✓ Dùng link video ngoài (.mp4)'}
                       </p>
                       <p className="text-slate-400">
                         Đã sẵn sàng đăng lên Tàng Ảnh
@@ -639,6 +663,7 @@ export function AdminModals({
                         loop
                         muted
                         playsInline
+                        preload="metadata"
                         className="w-full aspect-[9/16] object-cover rounded-xl bg-black"
                       />
                     )}
@@ -677,6 +702,7 @@ export function AdminModals({
                         loop
                         muted
                         playsInline
+                        preload="metadata"
                         className="w-full aspect-[9/16] object-cover rounded-xl bg-black"
                       />
                     )}

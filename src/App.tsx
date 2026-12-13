@@ -14,6 +14,7 @@ import {
   INITIAL_GUEST_NOTES,
   MELODY_TRACKS,
   SAMPLE_CATEGORIES,
+  SHOWCASE_PAGE_SIZE,
   getThemeConfig,
 } from './constants';
 import type {
@@ -39,9 +40,12 @@ import {
   calculateSkillShopEstimate,
   filterSamples,
   hashSecretPin,
+  isValidExternalVideoUrl,
   lookupOrders,
   normalizeSettings,
+  paginateSamples,
   resolveOrderStyle,
+  sanitizeSamplesForStorage,
   validateJadeOrder,
   validateSkillShopOrder,
   validateVipPasscode,
@@ -54,6 +58,7 @@ import {
   loadMediaBlob,
   probeAlbumVideo,
   safeGetStorage,
+  safeRevokeObjectUrl,
   safeSetStorage,
   saveMediaBlob,
 } from './utils/storage';
@@ -79,14 +84,16 @@ export default function App() {
   );
 
   const [samples, setSamples] = useState<SampleItem[]>(() =>
-    safeGetStorage<SampleItem[]>('vdc_samples_v3', INITIAL_DEMO_SAMPLES)
+    sanitizeSamplesForStorage(
+      safeGetStorage<SampleItem[]>('vdc_samples_v3', INITIAL_DEMO_SAMPLES)
+    )
   );
 
-  const [mediaUrlsMap, setMediaUrlsMap] = useState<Record<string, string>>({});
   const [qrUrlsMap, setQrUrlsMap] = useState<Record<string, QrAsset[]>>({});
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTag, setActiveTag] = useState('Tất cả');
+  const [visibleCount, setVisibleCount] = useState<number>(SHOWCASE_PAGE_SIZE);
   const [likedMap, setLikedMap] = useState<Record<string, boolean>>(() =>
     safeGetStorage<Record<string, boolean>>('vdc_liked_samples_v3', {})
   );
@@ -128,10 +135,6 @@ export default function App() {
     safeGetStorage<Record<string, 'left' | 'right'>>('vdc_voted_polls_v3', {})
   );
   const voteLockRef = useRef(false);
-  const [pollVideoUrls, setPollVideoUrls] = useState<{
-    left: string;
-    right: string;
-  }>({ left: '', right: '' });
 
   /* -------------------- MODAL CÔNG KHAI -------------------- */
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
@@ -201,7 +204,10 @@ export default function App() {
   const [formMode, setFormMode] = useState<SampleCodeType>('none');
   const [formDrvUrl, setFormDrvUrl] = useState('');
   const [formVipPin, setFormVipPin] = useState('');
+  const [formVideoUrl, setFormVideoUrl] = useState('');
   const [pendingVideoFile, setPendingVideoFile] = useState<File | null>(null);
+  const [pendingVideoThumbBlob, setPendingVideoThumbBlob] =
+    useState<Blob | null>(null);
   const [pendingVideoPreview, setPendingVideoPreview] = useState('');
   const [detectedDuration, setDetectedDuration] = useState(3.0);
   const [pendingQrFiles, setPendingQrFiles] = useState<File[]>([]);
@@ -218,6 +224,10 @@ export default function App() {
   const [pendingRightPollBlob, setPendingRightPollBlob] = useState<File | null>(
     null
   );
+  const [pendingLeftPollThumbBlob, setPendingLeftPollThumbBlob] =
+    useState<Blob | null>(null);
+  const [pendingRightPollThumbBlob, setPendingRightPollThumbBlob] =
+    useState<Blob | null>(null);
   const [leftPollPreviewUrl, setLeftPollPreviewUrl] = useState('');
   const [rightPollPreviewUrl, setRightPollPreviewUrl] = useState('');
   const [leftPollMeta, setLeftPollMeta] = useState({
@@ -322,7 +332,13 @@ export default function App() {
 
   useEffect(() => safeSetStorage('vdc_theme_mode', themeMode), [themeMode]);
   useEffect(() => safeSetStorage('vdc_settings_v3', settings), [settings]);
-  useEffect(() => safeSetStorage('vdc_samples_v3', samples), [samples]);
+  useEffect(
+    () => safeSetStorage('vdc_samples_v3', sanitizeSamplesForStorage(samples)),
+    [samples]
+  );
+  useEffect(() => {
+    setVisibleCount(SHOWCASE_PAGE_SIZE);
+  }, [activeTag, searchQuery]);
   useEffect(() => safeSetStorage('vdc_liked_samples_v3', likedMap), [likedMap]);
   useEffect(
     () => safeSetStorage('vdc_vip_unlocked_v3', vipUnlockedMap),
@@ -347,9 +363,10 @@ export default function App() {
     [hideDefaultTracks]
   );
 
-  // Hydrate custom music blobs from IndexedDB
+  // Hydrate custom music blobs from IndexedDB and revoke on unmount
   useEffect(() => {
     let cancelled = false;
+    const createdUrls: string[] = [];
     (async () => {
       const mMap: Record<string, string> = {};
       for (const t of customTracks) {
@@ -360,70 +377,86 @@ export default function App() {
               blob = await extractPureAudioBlob(blob);
               await saveMediaBlob(`music_${t.id}`, blob);
             }
-            mMap[t.id] = URL.createObjectURL(blob);
+            const url = URL.createObjectURL(blob);
+            createdUrls.push(url);
+            mMap[t.id] = url;
           }
         }
       }
-      if (!cancelled && Object.keys(mMap).length > 0) {
-        setCustomTrackUrlsMap((prev) => ({ ...mMap, ...prev }));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [customTracks.length]);
-
-  // Hydrate sample videos, QR images, and poll videos from IndexedDB
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const vMap: Record<string, string> = {};
-      const qMap: Record<string, QrAsset[]> = {};
-      for (const s of samples) {
-        if (s.hasIdbVideo) {
-          const blob = await loadMediaBlob(`video_${s.id}`);
-          if (blob) vMap[s.id] = URL.createObjectURL(blob);
-        }
-        if (Array.isArray(s.qrKeys) && s.qrKeys.length > 0) {
-          const list: QrAsset[] = [];
-          for (let i = 0; i < s.qrKeys.length; i++) {
-            const qb = await loadMediaBlob(s.qrKeys[i]);
-            if (qb) {
-              list.push({
-                url: URL.createObjectURL(qb),
-                name: `${(s.code || 'QR').replace('#', '')}_QR_${i + 1}.png`,
-              });
-            }
-          }
-          if (list.length > 0) qMap[s.id] = list;
-        }
-      }
-
-      let leftUrl = '';
-      let rightUrl = '';
-      if (skillPoll.leftHasCustomVideo) {
-        const lb = await loadMediaBlob(`poll_left_${skillPoll.pollId}`);
-        if (lb) leftUrl = URL.createObjectURL(lb);
-      }
-      if (skillPoll.rightHasCustomVideo) {
-        const rb = await loadMediaBlob(`poll_right_${skillPoll.pollId}`);
-        if (rb) rightUrl = URL.createObjectURL(rb);
-      }
-
       if (!cancelled) {
-        setMediaUrlsMap((prev) => ({ ...vMap, ...prev }));
-        setQrUrlsMap((prev) => ({ ...qMap, ...prev }));
-        setPollVideoUrls((prev) => ({
-          left: prev.left || leftUrl,
-          right: prev.right || rightUrl,
-        }));
+        setCustomTrackUrlsMap(mMap);
+      } else {
+        createdUrls.forEach(safeRevokeObjectUrl);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      createdUrls.forEach(safeRevokeObjectUrl);
+    };
+  }, [customTracks]);
+
+  // Hydrate lightweight QR image blobs ONLY when fortune modal is open (videos load on-demand per visible card)
+  useEffect(() => {
+    if (activeModal !== 'fortuneSlip' || !fortuneSample) return;
+    if (!Array.isArray(fortuneSample.qrKeys) || fortuneSample.qrKeys.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    const createdUrls: string[] = [];
+    const sampleId = fortuneSample.id;
+    const sampleCode = fortuneSample.code || 'QR';
+    const qrKeys = fortuneSample.qrKeys;
+
+    (async () => {
+      const list: QrAsset[] = [];
+      for (let i = 0; i < qrKeys.length; i++) {
+        const qb = await loadMediaBlob(qrKeys[i]);
+        if (qb) {
+          const url = URL.createObjectURL(qb);
+          createdUrls.push(url);
+          list.push({
+            url,
+            name: `${sampleCode.replace('#', '')}_QR_${i + 1}.png`,
+          });
+        }
+      }
+      if (!cancelled) {
+        setQrUrlsMap((prev) => ({ ...prev, [sampleId]: list }));
+      } else {
+        createdUrls.forEach(safeRevokeObjectUrl);
       }
     })();
 
     return () => {
       cancelled = true;
+      createdUrls.forEach(safeRevokeObjectUrl);
+      setQrUrlsMap((prev) => {
+        if (!(sampleId in prev)) return prev;
+        const next = { ...prev };
+        delete next[sampleId];
+        return next;
+      });
     };
-  }, [samples.length, skillPoll.pollId]);
+  }, [activeModal, fortuneSample]);
+
+  // Revoke any temporary admin video preview Object URLs when unmounting
+  const previewUrlsCleanupRef = useRef({
+    sample: '',
+    leftPoll: '',
+    rightPoll: '',
+  });
+  previewUrlsCleanupRef.current = {
+    sample: pendingVideoPreview,
+    leftPoll: leftPollPreviewUrl,
+    rightPoll: rightPollPreviewUrl,
+  };
+  useEffect(() => {
+    return () => {
+      safeRevokeObjectUrl(previewUrlsCleanupRef.current.sample);
+      safeRevokeObjectUrl(previewUrlsCleanupRef.current.leftPoll);
+      safeRevokeObjectUrl(previewUrlsCleanupRef.current.rightPoll);
+    };
+  }, []);
 
   /* -------------------- XỬ LÝ GÓC NHẠC -------------------- */
   const playableTracks = useMemo<PlayableTrack[]>(() => {
@@ -909,9 +942,12 @@ export default function App() {
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    safeRevokeObjectUrl(pendingVideoPreview);
     const info = await probeAlbumVideo(file);
     setPendingVideoFile(file);
+    setPendingVideoThumbBlob(info.thumbnailBlob);
     setPendingVideoPreview(info.url);
+    setFormVideoUrl('');
     setDetectedDuration(info.duration);
     setFormAspect(info.aspect);
     if (!formTitle.trim()) {
@@ -919,7 +955,18 @@ export default function App() {
     }
   };
 
+  const handleChangeFormVideoUrl = (val: string) => {
+    setFormVideoUrl(val);
+    if (val.trim() && pendingVideoFile) {
+      safeRevokeObjectUrl(pendingVideoPreview);
+      setPendingVideoFile(null);
+      setPendingVideoThumbBlob(null);
+      setPendingVideoPreview('');
+    }
+  };
+
   const resetUploadForm = () => {
+    safeRevokeObjectUrl(pendingVideoPreview);
     setEditingId(null);
     setFormTitle('');
     setFormCategory(SAMPLE_CATEGORIES[0]);
@@ -929,7 +976,9 @@ export default function App() {
     setFormMode('none');
     setFormDrvUrl('');
     setFormVipPin('');
+    setFormVideoUrl('');
     setPendingVideoFile(null);
+    setPendingVideoThumbBlob(null);
     setPendingVideoPreview('');
     setPendingQrFiles([]);
     setDetectedDuration(3.0);
@@ -941,8 +990,18 @@ export default function App() {
       ? samples.find((s) => s.id === editingId) || null
       : null;
 
-    if (!existing && !pendingVideoFile) {
-      triggerToast('⚠️ Hãy chọn tệp video mẫu (1~5s) từ Album thiết bị!');
+    const cleanExternalVideoUrl = formVideoUrl.trim();
+    if (cleanExternalVideoUrl && !isValidExternalVideoUrl(cleanExternalVideoUrl)) {
+      triggerToast(
+        '⚠️ Link video ngoài phải là địa chỉ http:// hoặc https:// hợp lệ!'
+      );
+      return;
+    }
+
+    if (!existing && !pendingVideoFile && !cleanExternalVideoUrl) {
+      triggerToast(
+        '⚠️ Hãy chọn tệp video mẫu từ Album hoặc dán link video (.mp4)!'
+      );
       return;
     }
     if (formMode === 'skill_qr' || formMode === 'idea_qr') {
@@ -967,27 +1026,35 @@ export default function App() {
       : `#S${String(nextNumber).padStart(2, '0')}`;
 
     let hasIdbVideo = existing ? Boolean(existing.hasIdbVideo) : false;
+    let hasIdbThumb = existing ? Boolean(existing.hasIdbThumb) : false;
+    let savedExternalVideoUrl = existing?.videoUrl || '';
+
     if (pendingVideoFile) {
       await saveMediaBlob(`video_${id}`, pendingVideoFile);
-      const liveUrl = URL.createObjectURL(pendingVideoFile);
-      setMediaUrlsMap((prev) => ({ ...prev, [id]: liveUrl }));
       hasIdbVideo = true;
+      savedExternalVideoUrl = '';
+      if (pendingVideoThumbBlob) {
+        await saveMediaBlob(`thumb_${id}`, pendingVideoThumbBlob);
+        hasIdbThumb = true;
+      }
+    } else if (cleanExternalVideoUrl) {
+      if (existing?.hasIdbVideo) {
+        await deleteMediaBlob(`video_${id}`);
+        await deleteMediaBlob(`thumb_${id}`);
+      }
+      hasIdbVideo = false;
+      hasIdbThumb = false;
+      savedExternalVideoUrl = cleanExternalVideoUrl;
     }
 
     let qrKeys = existing?.qrKeys || [];
     if (pendingQrFiles.length > 0) {
       qrKeys = [];
-      const newQrList: QrAsset[] = [];
       for (let i = 0; i < pendingQrFiles.length; i++) {
         const qKey = `qr_${id}_${Date.now()}_${i}`;
         await saveMediaBlob(qKey, pendingQrFiles[i]);
         qrKeys.push(qKey);
-        newQrList.push({
-          url: URL.createObjectURL(pendingQrFiles[i]),
-          name: `${code.replace('#', '')}_QR_${i + 1}.png`,
-        });
       }
-      setQrUrlsMap((prev) => ({ ...prev, [id]: newQrList }));
     }
 
     const sampleRecord: SampleItem = {
@@ -1001,9 +1068,14 @@ export default function App() {
       desc: formDesc.trim(),
       likes: existing ? existing.likes || 0 : 1,
       isNew: true,
-      isDemo: existing && !pendingVideoFile ? Boolean(existing.isDemo) : false,
+      isDemo:
+        existing && !pendingVideoFile && !cleanExternalVideoUrl
+          ? Boolean(existing.isDemo)
+          : false,
       scene: existing?.scene || 'lanterns',
       hasIdbVideo,
+      hasIdbThumb,
+      videoUrl: savedExternalVideoUrl || undefined,
       codeType: formMode,
       qrKeys: formMode === 'skill_qr' || formMode === 'idea_qr' ? qrKeys : [],
       drvUrl: formMode === 'long_drv' ? formDrvUrl.trim() : '',
@@ -1024,6 +1096,7 @@ export default function App() {
   };
 
   const handleStartEditSample = (s: SampleItem) => {
+    safeRevokeObjectUrl(pendingVideoPreview);
     setEditingId(s.id);
     setFormTitle(s.title);
     setFormCategory(
@@ -1039,8 +1112,10 @@ export default function App() {
     setFormMode(s.codeType || (s.locked ? 'vip_locked' : 'none'));
     setFormDrvUrl(s.drvUrl || '');
     setFormVipPin(s.vipPin || '');
+    setFormVideoUrl(s.videoUrl || '');
     setPendingVideoFile(null);
-    setPendingVideoPreview(mediaUrlsMap[s.id] || '');
+    setPendingVideoThumbBlob(null);
+    setPendingVideoPreview('');
     setPendingQrFiles([]);
     setDetectedDuration(s.duration || 3.0);
     setStudioTab('upload');
@@ -1048,6 +1123,7 @@ export default function App() {
 
   const handleDeleteSample = async (sample: SampleItem) => {
     await deleteMediaBlob(`video_${sample.id}`);
+    await deleteMediaBlob(`thumb_${sample.id}`);
     if (Array.isArray(sample.qrKeys)) {
       for (const k of sample.qrKeys) await deleteMediaBlob(k);
     }
@@ -1068,11 +1144,15 @@ export default function App() {
     if (!file) return;
     const info = await probeAlbumVideo(file);
     if (side === 'left') {
+      safeRevokeObjectUrl(leftPollPreviewUrl);
       setPendingLeftPollBlob(file);
+      setPendingLeftPollThumbBlob(info.thumbnailBlob);
       setLeftPollPreviewUrl(info.url);
       setLeftPollMeta({ aspect: info.aspect, duration: info.duration });
     } else {
+      safeRevokeObjectUrl(rightPollPreviewUrl);
       setPendingRightPollBlob(file);
+      setPendingRightPollThumbBlob(info.thumbnailBlob);
       setRightPollPreviewUrl(info.url);
       setRightPollMeta({ aspect: info.aspect, duration: info.duration });
     }
@@ -1081,36 +1161,59 @@ export default function App() {
   const handleSavePollConfig = async (startNewRound = false) => {
     const targetPollId = startNewRound ? `poll_${Date.now()}` : skillPoll.pollId;
 
-    let nextLeftUrl = pollVideoUrls.left;
-    let nextRightUrl = pollVideoUrls.right;
     let leftHasCustom = skillPoll.leftHasCustomVideo;
     let rightHasCustom = skillPoll.rightHasCustomVideo;
+    let leftHasThumb = Boolean(skillPoll.leftHasCustomThumb);
+    let rightHasThumb = Boolean(skillPoll.rightHasCustomThumb);
 
     if (pendingLeftPollBlob) {
       await saveMediaBlob(`poll_left_${targetPollId}`, pendingLeftPollBlob);
-      nextLeftUrl = URL.createObjectURL(pendingLeftPollBlob);
       leftHasCustom = true;
+      if (pendingLeftPollThumbBlob) {
+        await saveMediaBlob(
+          `poll_thumb_left_${targetPollId}`,
+          pendingLeftPollThumbBlob
+        );
+        leftHasThumb = true;
+      }
     } else if (startNewRound && skillPoll.leftHasCustomVideo) {
       const oldLeft = await loadMediaBlob(`poll_left_${skillPoll.pollId}`);
       if (oldLeft) {
         await saveMediaBlob(`poll_left_${targetPollId}`, oldLeft);
-        nextLeftUrl = URL.createObjectURL(oldLeft);
+      }
+      const oldLeftThumb = await loadMediaBlob(
+        `poll_thumb_left_${skillPoll.pollId}`
+      );
+      if (oldLeftThumb) {
+        await saveMediaBlob(`poll_thumb_left_${targetPollId}`, oldLeftThumb);
+        leftHasThumb = true;
       }
     }
 
     if (pendingRightPollBlob) {
       await saveMediaBlob(`poll_right_${targetPollId}`, pendingRightPollBlob);
-      nextRightUrl = URL.createObjectURL(pendingRightPollBlob);
       rightHasCustom = true;
+      if (pendingRightPollThumbBlob) {
+        await saveMediaBlob(
+          `poll_thumb_right_${targetPollId}`,
+          pendingRightPollThumbBlob
+        );
+        rightHasThumb = true;
+      }
     } else if (startNewRound && skillPoll.rightHasCustomVideo) {
       const oldRight = await loadMediaBlob(`poll_right_${skillPoll.pollId}`);
       if (oldRight) {
         await saveMediaBlob(`poll_right_${targetPollId}`, oldRight);
-        nextRightUrl = URL.createObjectURL(oldRight);
+      }
+      const oldRightThumb = await loadMediaBlob(
+        `poll_thumb_right_${skillPoll.pollId}`
+      );
+      if (oldRightThumb) {
+        await saveMediaBlob(`poll_thumb_right_${targetPollId}`, oldRightThumb);
+        rightHasThumb = true;
       }
     }
 
-    setPollVideoUrls({ left: nextLeftUrl, right: nextRightUrl });
     setSkillPoll((prev) => ({
       ...prev,
       pollId: targetPollId,
@@ -1124,14 +1227,22 @@ export default function App() {
       rightVotes: startNewRound ? 0 : prev.rightVotes,
       leftHasCustomVideo: leftHasCustom,
       rightHasCustomVideo: rightHasCustom,
+      leftHasCustomThumb: leftHasThumb,
+      rightHasCustomThumb: rightHasThumb,
       leftAspect: leftPollMeta.aspect,
       rightAspect: rightPollMeta.aspect,
       leftDuration: leftPollMeta.duration,
       rightDuration: rightPollMeta.duration,
     }));
 
+    safeRevokeObjectUrl(leftPollPreviewUrl);
+    safeRevokeObjectUrl(rightPollPreviewUrl);
+    setLeftPollPreviewUrl('');
+    setRightPollPreviewUrl('');
     setPendingLeftPollBlob(null);
     setPendingRightPollBlob(null);
+    setPendingLeftPollThumbBlob(null);
+    setPendingRightPollThumbBlob(null);
     triggerToast(
       startNewRound
         ? '⚔️ Đã mở kỳ Bình Chọn Skill mới với video từ Album!'
@@ -1154,6 +1265,11 @@ export default function App() {
   const filteredSamples = useMemo(
     () => filterSamples(samples, activeTag, searchQuery),
     [samples, activeTag, searchQuery]
+  );
+
+  const showcasePage = useMemo(
+    () => paginateSamples(filteredSamples, visibleCount, SHOWCASE_PAGE_SIZE),
+    [filteredSamples, visibleCount]
   );
 
   const rankedByLikes = useMemo(
@@ -1344,7 +1460,7 @@ export default function App() {
               </div>
 
               {/* GÓC NHẠC */}
-              <div className="rounded-[26px] border border-[#3a556e]/55 bg-[#162838]/95 backdrop-blur-md p-2.5 shadow-lg">
+              <div className="rounded-[26px] border border-[#3a556e]/55 bg-[#162838]/95 p-2.5 shadow-lg">
                 <div className="flex items-center gap-2.5">
                   <button
                     type="button"
@@ -1534,7 +1650,16 @@ export default function App() {
                           scene: skillPoll.leftScene || 'lanterns',
                           duration: skillPoll.leftDuration || 2.8,
                         }}
-                        videoUrl={pollVideoUrls.left}
+                        idbVideoKey={
+                          skillPoll.leftHasCustomVideo
+                            ? `poll_left_${skillPoll.pollId}`
+                            : ''
+                        }
+                        idbThumbKey={
+                          skillPoll.leftHasCustomThumb
+                            ? `poll_thumb_left_${skillPoll.pollId}`
+                            : ''
+                        }
                       />
                       {userVotedChoice === 'left' && (
                         <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-[#c83e4d] text-white text-[10px] font-bold border border-[#fde68a]">
@@ -1568,7 +1693,16 @@ export default function App() {
                           scene: skillPoll.rightScene || 'moonlake',
                           duration: skillPoll.rightDuration || 3.2,
                         }}
-                        videoUrl={pollVideoUrls.right}
+                        idbVideoKey={
+                          skillPoll.rightHasCustomVideo
+                            ? `poll_right_${skillPoll.pollId}`
+                            : ''
+                        }
+                        idbThumbKey={
+                          skillPoll.rightHasCustomThumb
+                            ? `poll_thumb_right_${skillPoll.pollId}`
+                            : ''
+                        }
                       />
                       {userVotedChoice === 'right' && (
                         <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-bold border border-sky-200">
@@ -1658,85 +1792,111 @@ export default function App() {
                     Chưa có mẫu nào khớp bộ lọc hiện tại.
                   </div>
                 ) : (
-                  <div
-                    data-testid="showcase-grid-items"
-                    className="grid grid-cols-3 gap-2"
-                  >
-                    {filteredSamples.map((s) => {
-                      const locked = isSampleLockedForVisitor(s);
-                      const liked = Boolean(likedMap[s.id]);
-                      const inCart = selectedSkillIds.includes(s.id);
+                  <>
+                    <div
+                      data-testid="showcase-grid-items"
+                      className="grid grid-cols-3 gap-2"
+                    >
+                      {showcasePage.visibleItems.map((s) => {
+                        const locked = isSampleLockedForVisitor(s);
+                        const liked = Boolean(likedMap[s.id]);
+                        const inCart = selectedSkillIds.includes(s.id);
 
-                      return (
-                        <article
-                          key={s.id}
-                          className={`rounded-2xl border overflow-hidden flex flex-col transition hover:border-[#e6be70]/70 ${theme.cardBg}`}
-                        >
-                          <div className="relative w-full aspect-[9/16] rounded-t-2xl overflow-hidden bg-black">
-                            <button
-                              type="button"
-                              aria-label={`${locked ? 'Mở khoá VIP' : 'Thĩnh mẫu'} ${s.code} ${s.title}`}
-                              onClick={(e) => handleOpenSkillShopFromCard(s, e)}
-                              className="block w-full h-full cursor-pointer"
-                            >
-                              <CultivationSampleViewport
-                                sample={s}
-                                locked={locked}
-                                videoUrl={mediaUrlsMap[s.id] || ''}
-                              />
-                            </button>
+                        return (
+                          <article
+                            key={s.id}
+                            className={`rounded-2xl border overflow-hidden flex flex-col transition hover:border-[#e6be70]/70 ${theme.cardBg}`}
+                          >
+                            <div className="relative w-full aspect-[9/16] rounded-t-2xl overflow-hidden bg-black">
+                              <button
+                                type="button"
+                                aria-label={`${locked ? 'Mở khoá VIP' : 'Thĩnh mẫu'} ${s.code} ${s.title}`}
+                                onClick={(e) => handleOpenSkillShopFromCard(s, e)}
+                                className="block w-full h-full cursor-pointer"
+                              >
+                                <CultivationSampleViewport
+                                  sample={s}
+                                  locked={locked}
+                                />
+                              </button>
 
-                            <span className="pointer-events-none absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/65 text-[9px] font-mono font-bold text-[#fde68a] border border-white/15">
-                              {s.code}
-                            </span>
+                              <span className="pointer-events-none absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/75 text-[9px] font-mono font-bold text-[#fde68a] border border-white/15">
+                                {s.code}
+                              </span>
 
-                            <button
-                              type="button"
-                              aria-label={`Thả tim ${s.code}`}
-                              aria-pressed={liked}
-                              onClick={(e) => handleToggleSingleLike(s.id, e)}
-                              className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-semibold flex items-center gap-0.5 backdrop-blur-md border cursor-pointer ${
-                                liked
-                                  ? 'bg-rose-600/85 border-rose-300 text-white'
-                                  : 'bg-black/60 border-white/15 text-slate-200'
-                              }`}
-                            >
-                              <Heart
-                                className={`w-2.5 h-2.5 ${liked ? 'fill-current' : ''}`}
-                              />
-                              <span>{s.likes || 0}</span>
-                            </button>
+                              <button
+                                type="button"
+                                aria-label={`Thả tim ${s.code}`}
+                                aria-pressed={liked}
+                                onClick={(e) => handleToggleSingleLike(s.id, e)}
+                                className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-semibold flex items-center gap-0.5 border cursor-pointer ${
+                                  liked
+                                    ? 'bg-rose-600/90 border-rose-300 text-white'
+                                    : 'bg-black/75 border-white/15 text-slate-200'
+                                }`}
+                              >
+                                <Heart
+                                  className={`w-2.5 h-2.5 ${liked ? 'fill-current' : ''}`}
+                                />
+                                <span>{s.likes || 0}</span>
+                              </button>
 
-                            <span className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[8px] text-slate-200">
-                              {s.duration}s
-                            </span>
-                          </div>
+                              <span className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[8px] text-slate-200">
+                                {s.duration}s
+                              </span>
+                            </div>
 
-                          <div className="p-1.5 flex flex-col gap-1">
-                            <p className="text-[10px] font-semibold text-[#fff7e8] truncate">
-                              {s.title}
-                            </p>
-                            <button
-                              type="button"
-                              aria-label={`${locked ? 'Mở VIP' : 'Thĩnh mẫu'} ${s.code}`}
-                              onClick={(e) => handleOpenSkillShopFromCard(s, e)}
-                              className={`w-full py-1 rounded-xl text-[9px] font-bold transition cursor-pointer ${
-                                inCart
-                                  ? 'bg-emerald-600/85 text-white border border-emerald-300/50'
-                                  : theme.primaryBtn
-                              }`}
-                            >
-                              {locked
-                                ? '🔒 Mở VIP'
-                                : inCart
-                                ? '✓ Đã chọn (1)'
-                                : '🪷 Thĩnh mẫu'}
-                            </button>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
+                            <div className="p-1.5 flex flex-col gap-1">
+                              <p className="text-[10px] font-semibold text-[#fff7e8] truncate">
+                                {s.title}
+                              </p>
+                              <button
+                                type="button"
+                                aria-label={`${locked ? 'Mở VIP' : 'Thĩnh mẫu'} ${s.code}`}
+                                onClick={(e) => handleOpenSkillShopFromCard(s, e)}
+                                className={`w-full py-1 rounded-xl text-[9px] font-bold transition cursor-pointer ${
+                                  inCart
+                                    ? 'bg-emerald-600/85 text-white border border-emerald-300/50'
+                                    : theme.primaryBtn
+                                }`}
+                              >
+                                {locked
+                                  ? '🔒 Mở VIP'
+                                  : inCart
+                                  ? '✓ Đã chọn (1)'
+                                  : '🪷 Thĩnh mẫu'}
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+
+                    {(showcasePage.hasMore || visibleCount > SHOWCASE_PAGE_SIZE) && (
+                      <div className="flex items-center justify-center gap-2 pt-1">
+                        {showcasePage.hasMore && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVisibleCount(showcasePage.nextVisibleCount)
+                            }
+                            className={`px-5 py-2 rounded-full text-xs font-bold cursor-pointer ${theme.primaryBtn}`}
+                          >
+                            Xem thêm (còn {showcasePage.remainingCount} mẫu)
+                          </button>
+                        )}
+                        {visibleCount > SHOWCASE_PAGE_SIZE && (
+                          <button
+                            type="button"
+                            onClick={() => setVisibleCount(SHOWCASE_PAGE_SIZE)}
+                            className={`px-4 py-2 rounded-full text-xs font-semibold border text-slate-200 cursor-pointer ${theme.subCardBg}`}
+                          >
+                            Thu gọn
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </section>
             </main>
@@ -1794,12 +1954,12 @@ export default function App() {
                 aria-label="Mở thanh tiện ích nổi"
                 onClick={() => setDockCollapsed(false)}
                 title="Chạm để mở tiện ích • Giữ để kéo lên xuống"
-                className="w-11 h-11 rounded-full bg-[#1a1118]/90 backdrop-blur-md border-2 border-[#e6be70]/70 shadow-[0_6px_20px_rgba(0,0,0,0.6)] flex items-center justify-center text-lg cursor-pointer"
+                className="w-11 h-11 rounded-full bg-[#1a1118]/95 border-2 border-[#e6be70]/70 shadow-[0_6px_20px_rgba(0,0,0,0.6)] flex items-center justify-center text-lg cursor-pointer"
               >
                 🏮
               </button>
             ) : (
-              <div className="rounded-full p-1.5 bg-[#160e15]/95 backdrop-blur-md border border-[#e6be70]/45 shadow-2xl flex flex-col items-center gap-2">
+              <div className="rounded-full p-1.5 bg-[#160e15]/95 border border-[#e6be70]/45 shadow-2xl flex flex-col items-center gap-2">
                 <button
                   type="button"
                   aria-label="Thu nhỏ tiện ích"
@@ -1870,7 +2030,6 @@ export default function App() {
             settings={settings}
             samples={samples}
             rankedByLikes={rankedByLikes}
-            mediaUrlsMap={mediaUrlsMap}
             qrUrlsMap={qrUrlsMap}
             isSampleLockedForVisitor={isSampleLockedForVisitor}
             onOpenSkillShopFromCard={handleOpenSkillShopFromCard}
@@ -1972,6 +2131,8 @@ export default function App() {
             setFormDrvUrl={setFormDrvUrl}
             formVipPin={formVipPin}
             setFormVipPin={setFormVipPin}
+            formVideoUrl={formVideoUrl}
+            setFormVideoUrl={handleChangeFormVideoUrl}
             pendingVideoPreview={pendingVideoPreview}
             detectedDuration={detectedDuration}
             onPickSampleVideoFile={handlePickSampleVideoFile}
@@ -1990,7 +2151,7 @@ export default function App() {
             setPollRightNameDraft={setPollRightNameDraft}
             leftPollPreviewUrl={leftPollPreviewUrl}
             rightPollPreviewUrl={rightPollPreviewUrl}
-            pollVideoUrls={pollVideoUrls}
+            pollVideoUrls={{ left: '', right: '' }}
             onPickPollAlbumVideo={handlePickPollAlbumVideo}
             onSavePollConfig={handleSavePollConfig}
             pendingTrackFileName={pendingTrackFileName}

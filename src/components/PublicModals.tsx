@@ -1,11 +1,13 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Download, ExternalLink, Lock, X } from 'lucide-react';
 import {
   INPUT_CODE_STYLES,
   ORDER_SERVICES,
   ORDER_STYLES,
+  SHOWCASE_PAGE_SIZE,
   SKILL_SHOP_CATEGORIES,
 } from '../constants';
+import { paginateSamples } from '../utils/logic';
 import type {
   ActiveModalType,
   AspectRatioOption,
@@ -28,7 +30,6 @@ export interface PublicModalsProps {
   settings: PavilionSettings;
   samples: SampleItem[];
   rankedByLikes: SampleItem[];
-  mediaUrlsMap: Record<string, string>;
   qrUrlsMap: Record<string, QrAsset[]>;
   isSampleLockedForVisitor: (sample: SampleItem) => boolean;
   onOpenSkillShopFromCard: (sample: SampleItem, e?: React.MouseEvent) => void;
@@ -115,7 +116,6 @@ export function PublicModals({
   settings,
   samples,
   rankedByLikes,
-  mediaUrlsMap,
   qrUrlsMap,
   isSampleLockedForVisitor,
   onOpenSkillShopFromCard,
@@ -184,6 +184,33 @@ export function PublicModals({
   setVipInputPin,
   onUnlockVipSubmit,
 }: PublicModalsProps) {
+  const [skillShopVisibleCount, setSkillShopVisibleCount] =
+    useState(SHOWCASE_PAGE_SIZE);
+
+  useEffect(() => {
+    setSkillShopVisibleCount(SHOWCASE_PAGE_SIZE);
+  }, [skillShopFilter, activeModal]);
+
+  const filteredSkillShopSamples = useMemo(
+    () =>
+      samples.filter(
+        (s) =>
+          !isSampleLockedForVisitor(s) &&
+          (skillShopFilter === 'Tất cả' || s.category === skillShopFilter)
+      ),
+    [samples, isSampleLockedForVisitor, skillShopFilter]
+  );
+
+  const skillShopPage = useMemo(
+    () =>
+      paginateSamples(
+        filteredSkillShopSamples,
+        skillShopVisibleCount,
+        SHOWCASE_PAGE_SIZE
+      ),
+    [filteredSkillShopSamples, skillShopVisibleCount]
+  );
+
   if (!activeModal) return null;
 
   return (
@@ -194,7 +221,7 @@ export function PublicModals({
           role="dialog"
           aria-modal="true"
           aria-label="Mẫu Mới Ra Lò"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
             className={`rounded-3xl p-4 w-full max-w-sm border space-y-3 ${theme.cardBg}`}
@@ -226,10 +253,7 @@ export function PublicModals({
                     className="rounded-2xl overflow-hidden border border-white/15 bg-black/40 cursor-pointer text-left"
                   >
                     <div className="w-full aspect-[9/16]">
-                      <CultivationSampleViewport
-                        sample={s}
-                        videoUrl={mediaUrlsMap[s.id] || ''}
-                      />
+                      <CultivationSampleViewport sample={s} />
                     </div>
                     <div className="p-1.5 text-center">
                       <p className="text-[10px] font-bold text-[#fde68a] truncate">
@@ -257,7 +281,7 @@ export function PublicModals({
           role="dialog"
           aria-modal="true"
           aria-label="Sổ Lưu Quang"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
             className={`rounded-3xl p-4 w-full max-w-md max-h-[88vh] overflow-y-auto border space-y-3.5 ${theme.cardBg}`}
@@ -407,7 +431,7 @@ export function PublicModals({
           role="dialog"
           aria-modal="true"
           aria-label="Thĩnh Mẫu"
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
         >
           <div
             className={`rounded-3xl p-4 sm:p-5 w-full max-w-md max-h-[92vh] overflow-y-auto border shadow-2xl space-y-3.5 ${theme.cardBg}`}
@@ -890,7 +914,7 @@ export function PublicModals({
           role="dialog"
           aria-modal="true"
           aria-label="Nơi Mua Skill"
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
         >
           <div
             className={`rounded-3xl p-4 w-full max-w-md max-h-[92vh] overflow-y-auto border shadow-2xl space-y-3.5 ${theme.cardBg}`}
@@ -980,54 +1004,56 @@ export function PublicModals({
                   ))}
                 </div>
 
-                {/* Danh sách chọn skill (mỗi cái chỉ bật/tắt 1/1) */}
+                {/* Danh sách chọn skill (tối đa 6 mỗi lượt, mỗi cái chỉ bật/tắt 1/1) */}
                 <div className="grid grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-0.5">
-                  {samples
-                    .filter(
-                      (s) =>
-                        !isSampleLockedForVisitor(s) &&
-                        (skillShopFilter === 'Tất cả' ||
-                          s.category === skillShopFilter)
-                    )
-                    .map((s) => {
-                      const picked = selectedSkillIds.includes(s.id);
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          aria-pressed={picked}
-                          aria-label={`${picked ? 'Bỏ chọn' : 'Chọn'} ${s.code} ${s.title}`}
-                          onClick={() => onToggleUniqueSkill(s)}
-                          className={`rounded-2xl border overflow-hidden cursor-pointer transition text-left ${
-                            picked
-                              ? 'border-emerald-400 ring-2 ring-emerald-400/40'
-                              : 'border-white/10 opacity-85 hover:opacity-100'
-                          }`}
-                        >
-                          <div className="relative w-full aspect-[9/16] bg-black">
-                            <CultivationSampleViewport
-                              sample={s}
-                              videoUrl={mediaUrlsMap[s.id] || ''}
-                            />
-                            <span
-                              className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
-                                picked
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-black/65 text-slate-200'
-                              }`}
-                            >
-                              {picked ? '✓ 1/1' : '+ Chọn'}
-                            </span>
-                          </div>
-                          <div className="p-1.5 bg-black/50 text-center">
-                            <p className="text-[10px] font-bold text-[#fde68a] truncate">
-                              {s.code} • {s.category}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
+                  {skillShopPage.visibleItems.map((s) => {
+                    const picked = selectedSkillIds.includes(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        aria-pressed={picked}
+                        aria-label={`${picked ? 'Bỏ chọn' : 'Chọn'} ${s.code} ${s.title}`}
+                        onClick={() => onToggleUniqueSkill(s)}
+                        className={`rounded-2xl border overflow-hidden cursor-pointer transition text-left ${
+                          picked
+                            ? 'border-emerald-400 ring-2 ring-emerald-400/40'
+                            : 'border-white/10 opacity-85 hover:opacity-100'
+                        }`}
+                      >
+                        <div className="relative w-full aspect-[9/16] bg-black">
+                          <CultivationSampleViewport sample={s} />
+                          <span
+                            className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                              picked
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-black/75 text-slate-200'
+                            }`}
+                          >
+                            {picked ? '✓ 1/1' : '+ Chọn'}
+                          </span>
+                        </div>
+                        <div className="p-1.5 bg-black/50 text-center">
+                          <p className="text-[10px] font-bold text-[#fde68a] truncate">
+                            {s.code} • {s.category}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
+
+                {skillShopPage.hasMore && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSkillShopVisibleCount(skillShopPage.nextVisibleCount)
+                    }
+                    className="w-full py-2 rounded-full bg-white/10 hover:bg-white/15 border border-[#e6be70]/35 text-[11px] font-semibold text-[#fde68a] cursor-pointer"
+                  >
+                    Xem thêm skill (còn {skillShopPage.remainingCount} mẫu)
+                  </button>
+                )}
 
                 <div className="rounded-2xl p-2.5 bg-black/35 border border-white/10 flex items-center justify-between">
                   <span className="text-slate-300">
@@ -1131,7 +1157,7 @@ export function PublicModals({
           role="dialog"
           aria-modal="true"
           aria-label="Quẻ Lưu Quang"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
             className={`rounded-3xl p-5 w-full max-w-sm border text-center space-y-3.5 ${theme.cardBg}`}
@@ -1158,10 +1184,7 @@ export function PublicModals({
             ) : (
               <div className="space-y-3 text-xs">
                 <div className="w-36 mx-auto aspect-[9/16] rounded-2xl overflow-hidden border border-[#e6be70]/50">
-                  <CultivationSampleViewport
-                    sample={fortuneSample}
-                    videoUrl={mediaUrlsMap[fortuneSample.id] || ''}
-                  />
+                  <CultivationSampleViewport sample={fortuneSample} />
                 </div>
                 <p className="font-bold text-sm text-[#fde68a]">
                   {fortuneSample.code} • {fortuneSample.title}
@@ -1213,7 +1236,7 @@ export function PublicModals({
           role="dialog"
           aria-modal="true"
           aria-label="Mật Lệnh Khai Mở VIP"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-4"
         >
           <form
             onSubmit={onUnlockVipSubmit}

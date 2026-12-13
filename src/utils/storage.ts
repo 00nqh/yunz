@@ -46,7 +46,6 @@ function openMediaDB(): Promise<IDBDatabase> {
 }
 
 export async function saveMediaBlob(key: string, blob: Blob): Promise<void> {
-  memoryBlobFallback.set(key, blob);
   try {
     const db = await openMediaDB();
     await new Promise<void>((resolve, reject) => {
@@ -55,26 +54,28 @@ export async function saveMediaBlob(key: string, blob: Blob): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+    // Xoá bản RAM fallback nếu đã lưu thành công vào IndexedDB để tránh tràn RAM trên Safari
+    memoryBlobFallback.delete(key);
   } catch {
-    // Dùng bộ nhớ tạm khi trình duyệt chặn IndexedDB
+    // Chỉ dùng bộ nhớ tạm khi trình duyệt chặn hoàn toàn IndexedDB
+    memoryBlobFallback.set(key, blob);
   }
 }
 
 export async function loadMediaBlob(key: string): Promise<Blob | null> {
-  if (memoryBlobFallback.has(key)) {
-    return memoryBlobFallback.get(key) || null;
-  }
   try {
     const db = await openMediaDB();
-    return await new Promise<Blob | null>((resolve) => {
+    const fromDb = await new Promise<Blob | null>((resolve) => {
       const tx = db.transaction(IDB_STORE, 'readonly');
       const req = tx.objectStore(IDB_STORE).get(key);
       req.onsuccess = () => resolve((req.result as Blob | undefined) || null);
       req.onerror = () => resolve(null);
     });
+    if (fromDb) return fromDb;
   } catch {
-    return null;
+    // Thử fallback RAM nếu IndexedDB không khả dụng
   }
+  return memoryBlobFallback.get(key) || null;
 }
 
 export async function deleteMediaBlob(key: string): Promise<void> {
@@ -87,6 +88,15 @@ export async function deleteMediaBlob(key: string): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     });
+  } catch {
+    // Bỏ qua
+  }
+}
+
+export function safeRevokeObjectUrl(url: string | null | undefined): void {
+  if (!url || !url.startsWith('blob:')) return;
+  try {
+    URL.revokeObjectURL(url);
   } catch {
     // Bỏ qua
   }
@@ -169,32 +179,100 @@ export async function extractPureAudioBlob(fileOrBlob: Blob): Promise<Blob> {
   }
 }
 
-export function probeAlbumVideo(
-  file: File
-): Promise<{ duration: number; aspect: AspectRatioOption; url: string }> {
+function captureFrameAsJpegBlob(
+  videoEl: HTMLVideoElement,
+  maxWidth = 270,
+  maxHeight = 480
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    try {
+      const vw = videoEl.videoWidth || 270;
+      const vh = videoEl.videoHeight || 480;
+      const scale = Math.min(1, maxWidth / vw, maxHeight / vh);
+      const w = Math.max(1, Math.round(vw * scale));
+      const h = Math.max(1, Math.round(vh * scale));
+      const cvs = document.createElement('canvas');
+      cvs.width = w;
+      cvs.height = h;
+      const ctx = cvs.getContext('2d');
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+      ctx.drawImage(videoEl, 0, 0, w, h);
+      cvs.toBlob((blob) => resolve(blob), 'image/jpeg', 0.72);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export interface ProbedVideoResult {
+  duration: number;
+  aspect: AspectRatioOption;
+  url: string;
+  thumbnailBlob: Blob | null;
+}
+
+export function probeAlbumVideo(file: File): Promise<ProbedVideoResult> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const v = document.createElement('video');
     v.preload = 'metadata';
+    v.muted = true;
+    v.playsInline = true;
     v.src = url;
-    const timer = setTimeout(
-      () => resolve({ duration: 3.0, aspect: '9:16', url }),
-      4500
-    );
-    v.onloadedmetadata = () => {
+
+    let settled = false;
+    let duration = 3.0;
+    let aspect: AspectRatioOption = '9:16';
+
+    const finish = (thumbnailBlob: Blob | null) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      const dur =
+      v.onloadedmetadata = null;
+      v.onloadeddata = null;
+      v.onseeked = null;
+      v.onerror = null;
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+      resolve({ duration, aspect, url, thumbnailBlob });
+    };
+
+    const timer = setTimeout(() => finish(null), 5000);
+
+    v.onloadedmetadata = () => {
+      duration =
         Number.isFinite(v.duration) && v.duration > 0
           ? Number(v.duration.toFixed(2))
           : 3.0;
       const ratio = (v.videoWidth || 1080) / (v.videoHeight || 1920);
-      const aspect: AspectRatioOption =
-        ratio > 1.5 ? '16:9' : ratio > 1.05 ? '4:3' : '9:16';
-      resolve({ duration: dur, aspect, url });
+      aspect = ratio > 1.5 ? '16:9' : ratio > 1.05 ? '4:3' : '9:16';
+
+      // Tua nhẹ đến khung hình đầu tiên (~0.08s) để chụp ảnh bìa JPEG nhẹ
+      try {
+        v.currentTime = Math.min(0.08, Math.max(0, duration * 0.05));
+      } catch {
+        void captureFrameAsJpegBlob(v).then(finish);
+      }
     };
+
+    v.onseeked = () => {
+      void captureFrameAsJpegBlob(v).then(finish);
+    };
+
+    v.onloadeddata = () => {
+      if (v.readyState >= 2 && v.currentTime === 0) {
+        void captureFrameAsJpegBlob(v).then((blob) => {
+          if (blob) finish(blob);
+        });
+      }
+    };
+
     v.onerror = () => {
-      clearTimeout(timer);
-      resolve({ duration: 3.0, aspect: '9:16', url });
+      finish(null);
     };
   });
 }
@@ -339,6 +417,7 @@ export function downloadOrderTicketPng(
     a.href = url;
     a.download = fileName;
     a.click();
+    setTimeout(() => safeRevokeObjectUrl(url), 1500);
     onSuccessToast('🖼️ Đã tải Thiệp Ảnh (.PNG) về máy!');
   }, 'image/png');
 }

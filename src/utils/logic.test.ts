@@ -6,11 +6,15 @@ import {
   calculatePollPercentages,
   calculateSkillShopEstimate,
   filterSamples,
+  getBackdropParticleCount,
   hashSecretPin,
+  isValidExternalVideoUrl,
   lookupOrders,
   normalizeSettings,
+  paginateSamples,
   parseGuideBlocks,
   resolveOrderStyle,
+  sanitizeSamplesForStorage,
   validateJadeOrder,
   validateSkillShopOrder,
   validateVipPasscode,
@@ -177,4 +181,54 @@ test('parseGuideBlocks and lookupOrders and normalizeSettings behave determinist
 
 test('SAMPLE_CATEGORIES only contains Intro, Skill, and Màu', () => {
   assert.deepEqual([...SAMPLE_CATEGORIES], ['Intro', 'Skill', 'Màu']);
+});
+
+test('paginateSamples limits visible items to 6 per page and computes remaining count', () => {
+  const items = Array.from({ length: 10 }, (_, i) => i + 1);
+  const page1 = paginateSamples(items, 6, 6);
+  assert.equal(page1.visibleItems.length, 6);
+  assert.equal(page1.hasMore, true);
+  assert.equal(page1.remainingCount, 4);
+  assert.equal(page1.nextVisibleCount, 12);
+
+  const page2 = paginateSamples(items, page1.nextVisibleCount, 6);
+  assert.equal(page2.visibleItems.length, 10);
+  assert.equal(page2.hasMore, false);
+  assert.equal(page2.remainingCount, 0);
+});
+
+test('isValidExternalVideoUrl accepts http(s) links and rejects data/javascript URLs', () => {
+  assert.equal(isValidExternalVideoUrl('https://cdn.example.com/clip.mp4'), true);
+  assert.equal(isValidExternalVideoUrl('http://example.com/demo.mp4'), true);
+  assert.equal(isValidExternalVideoUrl('data:video/mp4;base64,AAAA'), false);
+  assert.equal(isValidExternalVideoUrl('javascript:alert(1)'), false);
+  assert.equal(isValidExternalVideoUrl(''), false);
+});
+
+test('sanitizeSamplesForStorage strips any data: Base64 video URLs', () => {
+  const dirty = [
+    {
+      ...INITIAL_DEMO_SAMPLES[0],
+      videoUrl: 'data:video/mp4;base64,AAAA',
+    },
+    {
+      ...INITIAL_DEMO_SAMPLES[1],
+      videoUrl: 'https://cdn.example.com/safe.mp4',
+    },
+  ];
+  const cleaned = sanitizeSamplesForStorage(dirty);
+  assert.equal(cleaned[0].videoUrl, undefined);
+  assert.equal(cleaned[1].videoUrl, 'https://cdn.example.com/safe.mp4');
+});
+
+test('getBackdropParticleCount reduces particle count significantly on mobile screens', () => {
+  const mobileSplash = getBackdropParticleCount(390, true, false);
+  const desktopSplash = getBackdropParticleCount(1440, true, false);
+  assert.ok(mobileSplash < desktopSplash);
+  assert.ok(mobileSplash <= 80);
+
+  const mobileAmbient = getBackdropParticleCount(390, false, false);
+  const desktopAmbient = getBackdropParticleCount(1440, false, false);
+  assert.ok(mobileAmbient < desktopAmbient);
+  assert.ok(mobileAmbient <= 10);
 });

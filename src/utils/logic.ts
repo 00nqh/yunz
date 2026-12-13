@@ -221,3 +221,64 @@ export function parseGuideBlocks(rawText: string): GuideBlock[] {
       return { type: 'text', text: t };
     });
 }
+
+export interface PaginatedSlice<T> {
+  visibleItems: T[];
+  hasMore: boolean;
+  remainingCount: number;
+  nextVisibleCount: number;
+}
+
+export function paginateSamples<T>(
+  items: T[],
+  visibleCount: number,
+  pageSize = 6
+): PaginatedSlice<T> {
+  const safePageSize = Math.max(1, Math.floor(pageSize));
+  const safeLimit = Math.max(safePageSize, Math.floor(visibleCount) || safePageSize);
+  const visibleItems = items.slice(0, safeLimit);
+  const remainingCount = Math.max(0, items.length - visibleItems.length);
+  return {
+    visibleItems,
+    hasMore: remainingCount > 0,
+    remainingCount,
+    nextVisibleCount: safeLimit + safePageSize,
+  };
+}
+
+export function isValidExternalVideoUrl(rawUrl: string): boolean {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return false;
+  if (/^data:/i.test(clean) || /^javascript:/i.test(clean)) return false;
+  try {
+    const parsed = new URL(clean);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeSamplesForStorage(samples: SampleItem[]): SampleItem[] {
+  return samples.map((s) => {
+    if (s.videoUrl && /^data:/i.test(s.videoUrl.trim())) {
+      const { videoUrl: _dropped, ...rest } = s;
+      return rest;
+    }
+    return s;
+  });
+}
+
+export function getBackdropParticleCount(
+  viewportWidth: number,
+  splashLanterns: boolean,
+  dense: boolean
+): number {
+  const isMobile = viewportWidth < 768;
+  if (splashLanterns) {
+    return isMobile ? 65 : 220;
+  }
+  if (isMobile) {
+    return dense ? 12 : 8;
+  }
+  return dense ? 28 : 18;
+}
