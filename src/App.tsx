@@ -3099,6 +3099,7 @@ export default function App() {
                                 <CultivationSampleViewport
                                   sample={s}
                                   locked={locked}
+                                  priority={2}
                                 />
                               </button>
 

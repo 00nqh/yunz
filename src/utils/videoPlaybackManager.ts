@@ -6,25 +6,24 @@ interface VideoSlotEntry {
   id: string;
   order: number;
   scope: VideoSlotScope;
+  priority: number;
   visible: boolean;
   ratio: number;
   onChange: (active: boolean) => void;
   active: boolean;
 }
 
-export function getRecommendedConcurrentVideos(viewportWidth?: number): number {
-  if (typeof viewportWidth === 'number' && viewportWidth > 0 && viewportWidth < 768) {
-    // iOS Safari hardware VideoToolBox RAM limit is easily exceeded when 2–3 HD
-    // videos decode simultaneously alongside canvases and modals.
-    return 1;
-  }
+export function getRecommendedConcurrentVideos(_viewportWidth?: number): number {
+  // Allow up to 6 concurrent lightweight preview videos (2 visible 3-column rows)
+  // on both mobile and desktop; mobile uses compact 320px H.264 preview streams
+  // and suspends background decoders whenever modals open to stay safe on iOS Safari.
   return MAX_CONCURRENT_VIDEOS;
 }
 
 /**
- * Coordinates visible video viewports so at most `maxConcurrent` (1 on mobile,
- * 3 on desktop) videos are actively mounted/playing at once, and immediately
- * releases background decoders whenever a modal or Admin studio opens.
+ * Coordinates visible video viewports so at most `maxConcurrent` (6) videos
+ * are actively mounted/playing at once, and immediately releases background
+ * decoders whenever a modal or Admin studio opens.
  */
 export class VideoPlaybackCoordinator {
   private maxConcurrent: number;
@@ -48,18 +47,21 @@ export class VideoPlaybackCoordinator {
   register(
     id: string,
     onChange: (active: boolean) => void,
-    scope: VideoSlotScope = 'page'
+    scope: VideoSlotScope = 'page',
+    priority = 1
   ): void {
     if (this.entries.has(id)) {
       const existing = this.entries.get(id)!;
       existing.onChange = onChange;
       existing.scope = scope;
+      existing.priority = priority;
       return;
     }
     this.entries.set(id, {
       id,
       order: this.nextOrder++,
       scope,
+      priority,
       visible: false,
       ratio: 0,
       onChange,
@@ -123,6 +125,14 @@ export class VideoPlaybackCoordinator {
         .sort((a, b) => {
           if (a.scope !== b.scope) {
             return a.scope === 'modal' ? -1 : 1;
+          }
+          const aStrong = a.ratio >= 0.5 ? 1 : 0;
+          const bStrong = b.ratio >= 0.5 ? 1 : 0;
+          if (aStrong !== bStrong) {
+            return bStrong - aStrong;
+          }
+          if (a.priority !== b.priority) {
+            return b.priority - a.priority;
           }
           if (Math.abs(b.ratio - a.ratio) > 0.15) {
             return b.ratio - a.ratio;

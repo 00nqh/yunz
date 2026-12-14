@@ -29,6 +29,7 @@ interface CultivationSampleViewportProps {
   idbThumbKey?: string;
   enableAudio?: boolean;
   scope?: VideoSlotScope;
+  priority?: number;
 }
 
 export function CultivationSampleViewport({
@@ -39,6 +40,7 @@ export function CultivationSampleViewport({
   idbThumbKey = '',
   enableAudio = false,
   scope = 'page',
+  priority = 1,
 }: CultivationSampleViewportProps) {
   const slotId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -46,8 +48,11 @@ export function CultivationSampleViewport({
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const externalUrl = videoUrl || sample?.videoUrl || '';
+  const isCompactMobile =
+    typeof window !== 'undefined' && window.innerWidth < 768;
+  const targetPreviewWidth = enableAudio ? 640 : isCompactMobile ? 320 : 480;
   const optimizedExternalUrl = externalUrl
-    ? deriveCloudinaryOptimizedVideoUrl(externalUrl, enableAudio ? 640 : 480)
+    ? deriveCloudinaryOptimizedVideoUrl(externalUrl, targetPreviewWidth)
     : '';
   const fallbackPosterUrl =
     sample?.thumbUrl || deriveCloudinaryVideoPosterUrl(externalUrl);
@@ -63,6 +68,7 @@ export function CultivationSampleViewport({
     enableAudio && canRequestPlayback
   );
   const [useRawFallback, setUseRawFallback] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
   const [isAudioMuted, setIsAudioMuted] = useState(!enableAudio);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [activeBlobUrl, setActiveBlobUrl] = useState('');
@@ -91,7 +97,8 @@ export function CultivationSampleViewport({
         (granted) => {
           setCanPlayVideo(granted);
         },
-        scope
+        scope,
+        priority
       );
     } else {
       setCanPlayVideo(false);
@@ -123,7 +130,7 @@ export function CultivationSampleViewport({
           );
         }
       },
-      { threshold: [0, 0.15, 0.5, 0.85], rootMargin: '40px 0px' }
+      { threshold: [0, 0.15, 0.5, 0.85], rootMargin: '180px 0px' }
     );
 
     observer.observe(el);
@@ -135,7 +142,7 @@ export function CultivationSampleViewport({
       }
       setCanPlayVideo(false);
     };
-  }, [slotId, canRequestPlayback, enableAudio, scope]);
+  }, [slotId, canRequestPlayback, enableAudio, scope, priority]);
 
   // Load lightweight JPEG thumbnail Blob from IndexedDB and revoke on unmount
   useEffect(() => {
@@ -196,6 +203,10 @@ export function CultivationSampleViewport({
     ? externalUrl
     : optimizedExternalUrl || externalUrl;
   const activeVideoSrc = canPlayVideo ? resolvedExternalSrc || activeBlobUrl : '';
+
+  useEffect(() => {
+    setVideoReady(false);
+  }, [activeVideoSrc]);
 
   // Explicitly manage Safari video element playback & decoder release
   useEffect(() => {
@@ -413,64 +424,99 @@ export function CultivationSampleViewport({
       className="relative w-full h-full bg-black overflow-hidden flex items-center justify-center"
     >
       {hasRealVideo ? (
-        activeVideoSrc ? (
-          <>
-            <video
-              ref={videoRef}
-              src={activeVideoSrc}
-              poster={thumbUrl || undefined}
-              autoPlay
-              loop
-              muted={enableAudio ? isAudioMuted : true}
-              playsInline
-              preload={enableAudio ? 'auto' : 'metadata'}
-              onError={() => {
-                if (!useRawFallback && optimizedExternalUrl && optimizedExternalUrl !== externalUrl) {
-                  setUseRawFallback(true);
-                }
-              }}
-              onClick={enableAudio ? handleToggleAudio : undefined}
-              className={`w-full h-full object-cover ${
-                enableAudio ? 'cursor-pointer' : ''
+        <>
+          {thumbUrl ? (
+            <img
+              src={thumbUrl}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className={`absolute inset-0 w-full h-full object-cover ${
+                locked ? 'opacity-25' : ''
               }`}
             />
-            {enableAudio && (
-              <button
-                type="button"
-                aria-label={isAudioMuted ? 'Bật âm thanh video' : 'Tắt âm thanh video'}
-                onClick={handleToggleAudio}
-                className="absolute bottom-2 right-2 z-10 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/75 border border-[#e6be70]/70 text-[#fde68a] text-[10px] font-semibold cursor-pointer shadow-lg"
+          ) : (
+            !activeVideoSrc && (
+              <div
+                className={`w-full h-full bg-gradient-to-b from-[#1a0d17] via-[#120811] to-[#26111c] flex flex-col items-center justify-center p-2 text-center ${
+                  locked ? 'opacity-25' : ''
+                }`}
               >
-                {isAudioMuted ? (
-                  <>
-                    <VolumeX className="w-3 h-3" />
-                    <span>{audioBlocked ? 'Bật tiếng' : 'Đang tắt'}</span>
-                  </>
-                ) : (
-                  <Volume2 className="w-3 h-3" />
-                )}
-              </button>
-            )}
-          </>
-        ) : thumbUrl ? (
-          <img
-            src={thumbUrl}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            className={`w-full h-full object-cover ${locked ? 'opacity-25' : ''}`}
-          />
-        ) : (
-          <div
-            className={`w-full h-full bg-gradient-to-b from-[#1a0d17] via-[#120811] to-[#26111c] flex flex-col items-center justify-center p-2 text-center ${
-              locked ? 'opacity-25' : ''
-            }`}
-          >
-            <span className="w-8 h-8 rounded-full border border-[#e6be70]/50 bg-black/45 flex items-center justify-center text-xs text-[#fde68a]">
-              ▶
-            </span>
-          </div>
-        )
+                <span className="w-8 h-8 rounded-full border border-[#e6be70]/50 bg-black/45 flex items-center justify-center text-xs text-[#fde68a]">
+                  ▶
+                </span>
+              </div>
+            )
+          )}
+
+          {activeVideoSrc && (
+            <>
+              <video
+                ref={videoRef}
+                src={activeVideoSrc}
+                autoPlay
+                loop
+                muted={enableAudio ? isAudioMuted : true}
+                playsInline
+                preload="auto"
+                onLoadedData={(e) => {
+                  setVideoReady(true);
+                  const v = e.currentTarget;
+                  if (v.paused) {
+                    v.muted = !enableAudio ? true : isAudioMuted;
+                    const p = v.play();
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                  }
+                }}
+                onCanPlay={(e) => {
+                  setVideoReady(true);
+                  const v = e.currentTarget;
+                  if (v.paused) {
+                    v.muted = !enableAudio ? true : isAudioMuted;
+                    const p = v.play();
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                  }
+                }}
+                onPlaying={() => setVideoReady(true)}
+                onTimeUpdate={(e) => {
+                  if (!videoReady && e.currentTarget.readyState >= 2) {
+                    setVideoReady(true);
+                  }
+                }}
+                onError={() => {
+                  if (
+                    !useRawFallback &&
+                    optimizedExternalUrl &&
+                    optimizedExternalUrl !== externalUrl
+                  ) {
+                    setUseRawFallback(true);
+                  }
+                }}
+                onClick={enableAudio ? handleToggleAudio : undefined}
+                className={`absolute inset-0 w-full h-full object-cover ${
+                  videoReady || !thumbUrl ? 'opacity-100' : 'opacity-0'
+                } ${enableAudio ? 'cursor-pointer' : ''}`}
+              />
+              {enableAudio && (
+                <button
+                  type="button"
+                  aria-label={isAudioMuted ? 'Bật âm thanh video' : 'Tắt âm thanh video'}
+                  onClick={handleToggleAudio}
+                  className="absolute bottom-2 right-2 z-10 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/75 border border-[#e6be70]/70 text-[#fde68a] text-[10px] font-semibold cursor-pointer shadow-lg"
+                >
+                  {isAudioMuted ? (
+                    <>
+                      <VolumeX className="w-3 h-3" />
+                      <span>{audioBlocked ? 'Bật tiếng' : 'Đang tắt'}</span>
+                    </>
+                  ) : (
+                    <Volume2 className="w-3 h-3" />
+                  )}
+                </button>
+              )}
+            </>
+          )}
+        </>
       ) : (
         <canvas
           ref={canvasRef}

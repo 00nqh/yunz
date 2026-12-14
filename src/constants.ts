@@ -9,7 +9,7 @@ import type {
 } from './types';
 
 export const SHOWCASE_PAGE_SIZE = 6;
-export const MAX_CONCURRENT_VIDEOS = 3;
+export const MAX_CONCURRENT_VIDEOS = 6;
 
 export const NEW_CODES_FILTER_TAG = '🌟 Code mới ra lò';
 

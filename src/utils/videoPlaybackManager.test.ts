@@ -44,18 +44,20 @@ test('VideoPlaybackCoordinator caps concurrent active videos at 3 and promotes w
   assert.deepEqual(coord.getActiveIds(), ['v3', 'v4', 'v5']);
 });
 
-test('VideoPlaybackCoordinator suspends background page videos when modal opens and enforces mobile 1-video cap', () => {
-  assert.equal(getRecommendedConcurrentVideos(390), 1);
-  assert.equal(getRecommendedConcurrentVideos(1280), 3);
+test('VideoPlaybackCoordinator allows 6 concurrent videos on mobile & desktop and suspends background page videos when modal opens', () => {
+  assert.equal(getRecommendedConcurrentVideos(390), 6);
+  assert.equal(getRecommendedConcurrentVideos(1280), 6);
 
-  const coord = new VideoPlaybackCoordinator(1);
+  const coord = new VideoPlaybackCoordinator(3);
   const active: Record<string, boolean> = {};
 
-  coord.register('page1', (a) => { active.page1 = a; }, 'page');
+  ['page1', 'page2', 'page3', 'page4'].forEach((id) => {
+    coord.register(id, (a) => { active[id] = a; }, 'page');
+  });
   coord.register('modal1', (a) => { active.modal1 = a; }, 'modal');
 
-  coord.setVisibility('page1', true, 0.9);
-  assert.deepEqual(coord.getActiveIds(), ['page1']);
+  ['page1', 'page2', 'page3', 'page4'].forEach((id) => coord.setVisibility(id, true, 0.9));
+  assert.deepEqual(coord.getActiveIds(), ['page1', 'page2', 'page3']);
 
   // Modal opens: suspend page background videos so only modal video runs
   coord.setBackgroundSuspended(true);
@@ -68,9 +70,29 @@ test('VideoPlaybackCoordinator suspends background page videos when modal opens 
   coord.setAllSuspended(true);
   assert.deepEqual(coord.getActiveIds(), []);
 
-  // Close all modals: page video resumes cleanly
+  // Close all modals: top 3 page videos resume cleanly
   coord.setAllSuspended(false);
   coord.setBackgroundSuspended(false);
   coord.unregister('modal1');
-  assert.deepEqual(coord.getActiveIds(), ['page1']);
+  assert.deepEqual(coord.getActiveIds(), ['page1', 'page2', 'page3']);
+
+  // Showcase row (priority 2) wins all 3 slots over poll cards (priority 1) when strongly visible
+  const coord2 = new VideoPlaybackCoordinator(3);
+  coord2.register('pollLeft', () => {}, 'page', 1);
+  coord2.register('pollRight', () => {}, 'page', 1);
+  coord2.register('show1', () => {}, 'page', 2);
+  coord2.register('show2', () => {}, 'page', 2);
+  coord2.register('show3', () => {}, 'page', 2);
+
+  // Initially only poll is strongly visible -> both poll videos play
+  coord2.setVisibility('pollLeft', true, 0.9);
+  coord2.setVisibility('pollRight', true, 0.9);
+  coord2.setVisibility('show1', true, 0.2);
+  assert.deepEqual(coord2.getActiveIds(), ['pollLeft', 'pollRight', 'show1']);
+
+  // Once the first 3 showcase videos are strongly visible (>= 0.5) -> all 3 showcase videos play
+  coord2.setVisibility('show1', true, 0.9);
+  coord2.setVisibility('show2', true, 0.9);
+  coord2.setVisibility('show3', true, 0.9);
+  assert.deepEqual(coord2.getActiveIds(), ['show1', 'show2', 'show3']);
 });
