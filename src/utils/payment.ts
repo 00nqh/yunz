@@ -1,0 +1,304 @@
+import type { PavilionSettings, SampleItem } from '../types';
+
+export interface VietnamBankOption {
+  /** VietQR short code / BIN supported by img.vietqr.io and SePay */
+  code: string;
+  name: string;
+  bin: string;
+}
+
+export const VIETNAM_BANKS: readonly VietnamBankOption[] = [
+  { code: 'MB', name: 'MB Bank (Quân Đội)', bin: '970422' },
+  { code: 'VCB', name: 'Vietcombank', bin: '970436' },
+  { code: 'TCB', name: 'Techcombank', bin: '970407' },
+  { code: 'ACB', name: 'ACB (Á Châu)', bin: '970416' },
+  { code: 'TPB', name: 'TPBank', bin: '970423' },
+  { code: 'BIDV', name: 'BIDV', bin: '970418' },
+  { code: 'ICB', name: 'VietinBank', bin: '970415' },
+  { code: 'VPB', name: 'VPBank', bin: '970432' },
+  { code: 'VIB', name: 'VIB', bin: '970441' },
+  { code: 'STB', name: 'Sacombank', bin: '970403' },
+  { code: 'MSB', name: 'MSB', bin: '970426' },
+  { code: 'OCB', name: 'OCB', bin: '970448' },
+  { code: 'SHB', name: 'SHB', bin: '970443' },
+  { code: 'HDB', name: 'HDBank', bin: '970437' },
+  { code: 'VBA', name: 'Agribank', bin: '970405' },
+  { code: 'CAKE', name: 'CAKE by VPBank', bin: '546034' },
+  { code: 'TIMO', name: 'Timo by BVBank', bin: '963388' },
+];
+
+export const PAYMENT_CODE_PREFIX = 'VDC';
+export const MIN_PAYMENT_VND = 1000;
+export const MAX_PAYMENT_VND = 50000000;
+
+export function sanitizeBankCode(raw: string | undefined): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 16);
+  return cleaned;
+}
+
+export function sanitizeBankAccountNo(raw: string | undefined): string {
+  return String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(0, 32);
+}
+
+export function sanitizeBankAccountName(raw: string | undefined): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 80);
+}
+
+export function isBankPaymentConfigured(
+  settings: Pick<PavilionSettings, 'bankCode' | 'bankAccountNo'>
+): boolean {
+  const bankCode = sanitizeBankCode(settings.bankCode);
+  const accountNo = sanitizeBankAccountNo(settings.bankAccountNo);
+  return bankCode.length >= 2 && accountNo.length >= 4;
+}
+
+export function getBankDisplayName(bankCode: string | undefined): string {
+  const clean = sanitizeBankCode(bankCode);
+  const found = VIETNAM_BANKS.find(
+    (b) => b.code === clean || b.bin === clean
+  );
+  return found ? found.name : clean || 'Ngân hàng';
+}
+
+/**
+ * Generates an unguessable 128-bit capability session ID (`pay_<32 hex chars>`).
+ * Used as the Firestore doc ID in `/paymentSessions/{sessionId}` so only the
+ * buyer's browser (and Admin / Cloudflare Worker) can read the unlocked codes.
+ */
+export function generatePaymentSessionId(): string {
+  const bytes = new Uint8Array(16);
+  if (
+    typeof globalThis !== 'undefined' &&
+    globalThis.crypto &&
+    typeof globalThis.crypto.getRandomValues === 'function'
+  ) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `pay_${hex}`;
+}
+
+/**
+ * Generates a short, bank-transfer-safe unique payment code like `VDC7K9M2X`.
+ * Avoids ambiguous characters (0/O, 1/I/L) so customers rarely mistype it.
+ */
+export function generatePaymentCode(length = 7): string {
+  const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  const safeLen = Math.max(5, Math.min(10, Math.floor(length)));
+  const bytes = new Uint8Array(safeLen);
+  if (
+    typeof globalThis !== 'undefined' &&
+    globalThis.crypto &&
+    typeof globalThis.crypto.getRandomValues === 'function'
+  ) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let suffix = '';
+  for (let i = 0; i < safeLen; i++) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `${PAYMENT_CODE_PREFIX}${suffix}`;
+}
+
+export function formatVnd(amountVnd: number): string {
+  const safe = Math.max(0, Math.round(Number(amountVnd) || 0));
+  return `${safe.toLocaleString('vi-VN')}đ`;
+}
+
+/**
+ * Returns the subset of selected samples that do not have an explicit price (> 0) configured.
+ */
+export function getUnpricedSamples<T extends Pick<SampleItem, 'price'>>(
+  selectedSamples: ReadonlyArray<T>
+): T[] {
+  if (!Array.isArray(selectedSamples)) return [];
+  return selectedSamples.filter((s) => Math.floor(Number(s.price) || 0) <= 0);
+}
+
+/**
+ * Computes exact VND total strictly from the explicit price entered on each selected skill.
+ * Returns 0 if no skills are selected OR if any selected skill has no explicit price (> 0),
+ * because skills do NOT share a flat default price.
+ */
+export function calculateExactCheckoutAmountVnd(
+  selectedSamples: ReadonlyArray<Pick<SampleItem, 'price'>>
+): number {
+  if (!Array.isArray(selectedSamples) || selectedSamples.length === 0) {
+    return 0;
+  }
+  let totalK = 0;
+  for (const s of selectedSamples) {
+    const p = Math.floor(Number(s.price) || 0);
+    if (p <= 0) {
+      return 0;
+    }
+    totalK += p;
+  }
+  const vnd = totalK * 1000;
+  return Math.min(MAX_PAYMENT_VND, Math.max(0, vnd));
+}
+
+export interface VietQrParams {
+  bankCode: string;
+  accountNo: string;
+  accountName?: string;
+  amountVnd: number;
+  addInfo: string;
+  template?: 'compact' | 'compact2' | 'qr_only' | 'print';
+}
+
+/**
+ * Builds the official VietQR QuickLink image URL (https://img.vietqr.io).
+ * Returns empty string if required bank details or amount are invalid.
+ */
+export function buildVietQrUrl(params: VietQrParams): string {
+  const bankCode = sanitizeBankCode(params.bankCode);
+  const accountNo = sanitizeBankAccountNo(params.accountNo);
+  const amount = Math.round(Number(params.amountVnd) || 0);
+  const addInfo = String(params.addInfo || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9 _-]/g, '')
+    .slice(0, 64);
+
+  if (!bankCode || !accountNo || amount < MIN_PAYMENT_VND || amount > MAX_PAYMENT_VND || !addInfo) {
+    return '';
+  }
+
+  const template = params.template || 'compact2';
+  const query = new URLSearchParams();
+  query.set('amount', String(amount));
+  query.set('addInfo', addInfo);
+  const accountName = sanitizeBankAccountName(params.accountName);
+  if (accountName) {
+    query.set('accountName', accountName);
+  }
+  return `https://img.vietqr.io/image/${encodeURIComponent(bankCode)}-${encodeURIComponent(
+    accountNo
+  )}-${template}.png?${query.toString()}`;
+}
+
+/**
+ * Extracts the `VDC...` payment code from a SePay webhook payload's `code` or `content` string.
+ * Handles messy Vietnamese bank transfer memos like:
+ * "MBVCB.123456.VDC7K9M2X.CT tu 0123456" or "chuyen khoan vdc7k9m2x".
+ */
+export function extractPaymentCodeFromContent(
+  content: string | undefined,
+  explicitCode?: string | undefined
+): string {
+  const candidates = [explicitCode, content];
+  const regex = /\b(VDC[A-Z0-9]{5,12})\b/i;
+  const looseRegex = /(VDC[A-Z0-9]{5,12})/i;
+  for (const raw of candidates) {
+    const str = String(raw || '').trim();
+    if (!str) continue;
+    const strictMatch = str.match(regex);
+    if (strictMatch && strictMatch[1]) {
+      return strictMatch[1].toUpperCase();
+    }
+    const looseMatch = str.match(looseRegex);
+    if (looseMatch && looseMatch[1]) {
+      return looseMatch[1].toUpperCase();
+    }
+  }
+  return '';
+}
+
+export interface SepayWebhookEvaluationInput {
+  transferType: string;
+  transferAmount: number;
+  sessionStatus: 'pending' | 'paid' | 'expired';
+  sessionAmountVnd: number;
+  authoritativeSamplePricesK: number[];
+}
+
+export interface SepayWebhookEvaluationResult {
+  shouldFulfill: boolean;
+  reason:
+    | 'ok'
+    | 'not_incoming_transfer'
+    | 'already_processed'
+    | 'unpriced_sample'
+    | 'insufficient_amount';
+  expectedAmountVnd: number;
+}
+
+/**
+ * Pure deterministic verification logic mirrored in `cloudflare-worker/sepay-webhook.js`.
+ * Protects against client-side price tampering by re-computing the authoritative VND total
+ * strictly from each sample's explicit price in `/samples` (no flat default price fallback)
+ * and requiring `transferAmount >= max(sessionAmountVnd, authoritativeTotalVnd)`.
+ */
+export function evaluateSepayWebhookMatch(
+  input: SepayWebhookEvaluationInput
+): SepayWebhookEvaluationResult {
+  if (String(input.transferType || '').toLowerCase() !== 'in') {
+    return {
+      shouldFulfill: false,
+      reason: 'not_incoming_transfer',
+      expectedAmountVnd: input.sessionAmountVnd,
+    };
+  }
+  if (input.sessionStatus !== 'pending') {
+    return {
+      shouldFulfill: false,
+      reason: 'already_processed',
+      expectedAmountVnd: input.sessionAmountVnd,
+    };
+  }
+
+  let authoritativeTotalVnd = input.sessionAmountVnd;
+  if (input.authoritativeSamplePricesK.length > 0) {
+    const hasUnpriced = input.authoritativeSamplePricesK.some(
+      (p) => Math.floor(Number(p) || 0) <= 0
+    );
+    if (hasUnpriced) {
+      return {
+        shouldFulfill: false,
+        reason: 'unpriced_sample',
+        expectedAmountVnd: input.sessionAmountVnd,
+      };
+    }
+    authoritativeTotalVnd = calculateExactCheckoutAmountVnd(
+      input.authoritativeSamplePricesK.map((price) => ({ price }))
+    );
+  }
+
+  const expectedAmountVnd = Math.max(
+    Math.round(Number(input.sessionAmountVnd) || 0),
+    authoritativeTotalVnd
+  );
+
+  const paid = Math.round(Number(input.transferAmount) || 0);
+  if (expectedAmountVnd < MIN_PAYMENT_VND || paid < expectedAmountVnd) {
+    return {
+      shouldFulfill: false,
+      reason: 'insufficient_amount',
+      expectedAmountVnd,
+    };
+  }
+
+  return {
+    shouldFulfill: true,
+    reason: 'ok',
+    expectedAmountVnd,
+  };
+}

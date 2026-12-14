@@ -68,8 +68,7 @@ test('calculateOrderEstimate handles fixed and ranged pricing services', () => {
     qty: 3,
     priceDisplay: '15–21k',
   });
-  assert.equal(calculateSkillShopEstimate(0), '0k');
-  assert.equal(calculateSkillShopEstimate(2), '10–14k');
+  assert.equal(calculateSkillShopEstimate([]), '0đ');
 });
 
 test('resolveOrderStyle adapts style options per service type', () => {
@@ -429,17 +428,17 @@ test('per-skill price sanitization, formatting, and dynamic Skill Shop estimates
   assert.equal(sanitizeSamplePrice(-5), 0);
   assert.equal(sanitizeSamplePrice('abc'), 0);
   assert.equal(formatSamplePrice(12), '12k');
-  assert.equal(formatSamplePrice(0), '5–7k');
-  assert.equal(formatSamplePrice(undefined), '5–7k');
+  assert.equal(formatSamplePrice(0), 'Chưa nhập giá');
+  assert.equal(formatSamplePrice(undefined), 'Chưa nhập giá');
 
   const pricedA = { ...INITIAL_DEMO_SAMPLES[0], code: '#S10', title: 'Hoả Điệp', price: 10 };
   const pricedB = { ...INITIAL_DEMO_SAMPLES[1], code: '#S11', title: 'Nguyệt Ảnh', price: 15 };
   const unpricedC = { ...INITIAL_DEMO_SAMPLES[2], code: '#S12', title: 'Tơ Hồng', price: 0 };
 
-  assert.equal(calculateSkillShopEstimate([]), '0k');
+  assert.equal(calculateSkillShopEstimate([]), '0đ');
   assert.equal(calculateSkillShopEstimate([pricedA, pricedB]), '25k');
-  assert.equal(calculateSkillShopEstimate([pricedA, unpricedC]), '15–17k');
-  assert.equal(calculateSkillShopEstimate([unpricedC]), '5–7k');
+  assert.equal(calculateSkillShopEstimate([pricedA, unpricedC]), '10k + 1 mẫu chưa có giá');
+  assert.equal(calculateSkillShopEstimate([unpricedC]), 'Chưa có giá');
   assert.equal(formatOrderSkillLabel(pricedA), '#S10 (Hoả Điệp) • 10k');
   assert.equal(formatOrderSkillLabel(unpricedC), '#S12 (Tơ Hồng)');
 });
@@ -466,7 +465,7 @@ test('resolveOrderSelectedSkills matches both legacy and priced order codes agai
   assert.equal(resolved[0].sample?.id, catalog[0].id);
 
   assert.equal(resolved[1].code, '#S55');
-  assert.equal(resolved[1].priceLabel, '5–7k');
+  assert.equal(resolved[1].priceLabel, 'Chưa nhập giá');
   assert.equal(resolved[1].sample?.id, catalog[1].id);
 
   assert.equal(resolved[2].code, '#S99');

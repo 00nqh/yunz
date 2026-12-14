@@ -15,7 +15,8 @@ export type ActiveModalType =
   | 'orderGuide'
   | 'skillShop'
   | 'fortuneSlip'
-  | 'vipPrompt';
+  | 'vipPrompt'
+  | 'paymentCheckout';
 
 export type StudioTabType = 'upload' | 'manage' | 'poll' | 'music' | 'orders' | 'settings';
 
@@ -38,6 +39,10 @@ export interface PavilionSettings {
   socialTiktok: string;
   tradeNotice: string;
   priceReference: string;
+  // Public VietQR bank receiving info (never store SePay API key here!)
+  bankCode?: string;
+  bankAccountNo?: string;
+  bankAccountName?: string;
 }
 
 export interface SampleItem {
@@ -64,8 +69,55 @@ export interface SampleItem {
   qrUrls?: string[];
   drvUrl?: string;
   vipPin?: string;
+  /** Public indicator that this sample has secret delivery assets configured in /sampleVault/{sampleId} */
+  hasAutoDelivery?: boolean;
   isCloudSynced?: boolean;
   createdAtMs?: number;
+}
+
+export interface SampleVaultSecret {
+  sampleId: string;
+  qrUrls: string[];
+  drvUrl: string;
+  deliveryNote: string;
+  updatedAtMs?: number;
+}
+
+export interface DeliveredCodeItem {
+  sampleId: string;
+  code: string;
+  title: string;
+  qrUrls: string[];
+  drvUrl: string;
+  deliveryNote: string;
+}
+
+export type PaymentSessionStatus = 'pending' | 'paid' | 'expired';
+
+export interface PaymentSession {
+  id: string;
+  orderId: string;
+  ticketId: string;
+  paymentCode: string;
+  amountVnd: number;
+  paidAmountVnd: number;
+  status: PaymentSessionStatus;
+  sampleIds: string[];
+  itemLabels: string[];
+  sepayTxId: string;
+  deliveredItems: DeliveredCodeItem[];
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface SavedPaymentReceipt {
+  sessionId: string;
+  paymentCode: string;
+  ticketId: string;
+  amountVnd: number;
+  itemLabels: string[];
+  status: PaymentSessionStatus;
+  savedAtMs: number;
 }
 
 export interface QrAsset {
@@ -119,6 +171,10 @@ export interface OrderTicket {
   idea: string;
   priceDisplay: string;
   status?: 'pending' | 'completed' | 'cancelled';
+  paymentSessionId?: string;
+  paymentCode?: string;
+  amountVnd?: number;
+  sampleIds?: string[];
   createdAtMs?: number;
 }
 

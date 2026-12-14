@@ -66,7 +66,7 @@ export function sanitizeSamplePrice(raw: unknown): number {
 
 export function formatSamplePrice(price?: number): string {
   const safe = sanitizeSamplePrice(price);
-  return safe > 0 ? `${safe}k` : '5–7k';
+  return safe > 0 ? `${safe}k` : 'Chưa nhập giá';
 }
 
 export function formatOrderSkillLabel(sample: SampleItem): string {
@@ -76,28 +76,23 @@ export function formatOrderSkillLabel(sample: SampleItem): string {
     : `${sample.code} (${sample.title})`;
 }
 
-export function calculateSkillShopEstimate(
-  selected: number | SampleItem[]
-): string {
-  if (typeof selected === 'number') {
-    const count = Math.max(0, Math.floor(selected));
-    if (count === 0) return '0k';
-    return `${count * 5}–${count * 7}k`;
-  }
-  if (!Array.isArray(selected) || selected.length === 0) return '0k';
-  let minTotal = 0;
-  let maxTotal = 0;
+export function calculateSkillShopEstimate(selected: SampleItem[]): string {
+  if (!Array.isArray(selected) || selected.length === 0) return '0đ';
+  let knownTotal = 0;
+  let unpricedCount = 0;
   for (const item of selected) {
     const customPrice = sanitizeSamplePrice(item.price);
     if (customPrice > 0) {
-      minTotal += customPrice;
-      maxTotal += customPrice;
+      knownTotal += customPrice;
     } else {
-      minTotal += 5;
-      maxTotal += 7;
+      unpricedCount += 1;
     }
   }
-  return minTotal === maxTotal ? `${minTotal}k` : `${minTotal}–${maxTotal}k`;
+  if (unpricedCount === 0) return `${knownTotal}k`;
+  if (knownTotal > 0) {
+    return `${knownTotal}k + ${unpricedCount} mẫu chưa có giá`;
+  }
+  return 'Chưa có giá';
 }
 
 export interface ResolvedOrderSkill {

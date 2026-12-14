@@ -1,0 +1,7 @@
+name = "van-diep-cac-sepay-webhook"
+main = "sepay-webhook.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "gen-lang-client-0435351120"
+FIREBASE_DATABASE_ID = "ai-studio-vnipcctngnhluqua-607c5916-cac1-4396-8d95-7906cfb7818d"

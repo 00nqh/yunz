@@ -16,6 +16,11 @@ import {
   resolveOrderSelectedSkills,
   sanitizeSamplePrice,
 } from '../utils/logic';
+import {
+  formatVnd,
+  isBankPaymentConfigured,
+  VIETNAM_BANKS,
+} from '../utils/payment';
 import type {
   AspectRatioOption,
   CustomTrackRecord,
@@ -68,6 +73,15 @@ export interface AdminModalsProps {
   setFormVideoUrl: (v: string) => void;
   formQrUrlsText: string;
   setFormQrUrlsText: (v: string) => void;
+  // Paid secret delivery vault (/sampleVault/{sampleId})
+  formVaultQrUrlsText: string;
+  setFormVaultQrUrlsText: (v: string) => void;
+  formVaultDrvUrl: string;
+  setFormVaultDrvUrl: (v: string) => void;
+  formVaultNote: string;
+  setFormVaultNote: (v: string) => void;
+  pendingVaultQrCount: number;
+  onPickVaultQrFiles: (files: File[]) => void;
   pendingVideoPreview: string;
   detectedDuration: number;
   savingSample: boolean;
@@ -119,6 +133,8 @@ export interface AdminModalsProps {
   // Orders inbox
   ordersInbox: OrderTicket[];
   onDeleteOrder: (order: OrderTicket) => void;
+  onConfirmOrderPayment: (order: OrderTicket) => Promise<void> | void;
+  confirmingOrderId: string | null;
 
   // Cloudinary auto-upload & bulk migration
   cloudinaryConfigured: boolean;
@@ -177,6 +193,14 @@ export function AdminModals({
   setFormVideoUrl,
   formQrUrlsText,
   setFormQrUrlsText,
+  formVaultQrUrlsText,
+  setFormVaultQrUrlsText,
+  formVaultDrvUrl,
+  setFormVaultDrvUrl,
+  formVaultNote,
+  setFormVaultNote,
+  pendingVaultQrCount,
+  onPickVaultQrFiles,
   pendingVideoPreview,
   detectedDuration,
   savingSample,
@@ -217,6 +241,8 @@ export function AdminModals({
   onDeleteCustomTrack,
   ordersInbox,
   onDeleteOrder,
+  onConfirmOrderPayment,
+  confirmingOrderId,
   cloudinaryConfigured,
   localUnsyncedCount,
   hasUnsyncedPollVideos,
@@ -233,6 +259,7 @@ export function AdminModals({
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
   const [selectedOrderKey, setSelectedOrderKey] = useState<string | null>(null);
+  const [showSepayGuide, setShowSepayGuide] = useState(false);
 
   useEffect(() => {
     if (studioTab !== 'orders') {
@@ -563,7 +590,7 @@ export function AdminModals({
                       htmlFor="admin-sample-price"
                       className="block text-[#fde68a] font-semibold mb-1"
                     >
-                      💰 Giá tiền skill (nghìn đồng — VD: nhập 10 = 10k, bỏ trống = 5–7k):
+                      💰 Giá tiền skill (nghìn đồng — VD: nhập 10 = 10k, dùng để tính tổng tiền & tạo QR):
                     </label>
                     <div className="flex items-center gap-2">
                       <input
@@ -574,7 +601,7 @@ export function AdminModals({
                         inputMode="numeric"
                         value={formPrice}
                         onChange={(e) => setFormPrice(e.target.value)}
-                        placeholder="VD: 10 (nghĩa là 10k) — để trống = mặc định 5–7k"
+                        placeholder="VD: 10 (nghĩa là 10.000đ)"
                         className={`flex-1 rounded-full px-3.5 py-2 text-white outline-none border ${theme.subCardBg}`}
                       />
                       <span className="px-3 py-2 rounded-full bg-black/40 border border-[#e6be70]/35 text-[#fde68a] font-bold shrink-0">
@@ -691,6 +718,96 @@ export function AdminModals({
                     />
                   </div>
                 )}
+
+                {/* KHO CODE TỰ GIAO BÍ MẬT (CHỈ MỞ SAU KHI KHÁCH THANH TOÁN QR) */}
+                <div className="rounded-2xl p-3 bg-emerald-950/35 border border-emerald-400/35 space-y-2">
+                  <div>
+                    <p className="font-bold text-emerald-200">
+                      🔐 Kho Code Tự Giao (Chỉ hiện sau khi khách thanh toán QR)
+                    </p>
+                    <p className="text-[10px] text-slate-300 leading-relaxed mt-0.5">
+                      Lưu riêng trong két bảo mật Admin — khách chưa chuyển khoản
+                      tuyệt đối không xem được. Khi SePay báo nhận đủ tiền, hệ thống
+                      tự mở khoá các mục dưới đây cho khách.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-vault-qr-files"
+                      className="block text-emerald-100 text-[11px] mb-1"
+                    >
+                      Chọn ảnh QR Code trả khách từ Album (tự tải lên Cloudinary):
+                    </label>
+                    <input
+                      id="admin-vault-qr-files"
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={(e) =>
+                        onPickVaultQrFiles(Array.from(e.target.files || []))
+                      }
+                      className="text-[11px] text-slate-300"
+                    />
+                    {pendingVaultQrCount > 0 && (
+                      <p className="text-[10px] text-emerald-300 mt-1">
+                        ✓ Đã chọn {pendingVaultQrCount} ảnh QR mới chờ tải lên két
+                        bảo mật.
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-vault-qr-urls"
+                      className="block text-emerald-100 text-[11px] mb-1"
+                    >
+                      Hoặc dán link ảnh QR trả khách (mỗi dòng 1 link https://):
+                    </label>
+                    <textarea
+                      id="admin-vault-qr-urls"
+                      rows={2}
+                      value={formVaultQrUrlsText}
+                      onChange={(e) => setFormVaultQrUrlsText(e.target.value)}
+                      placeholder="https://.../secret-qr.png"
+                      className="w-full rounded-2xl px-3 py-2 bg-black/45 border border-emerald-400/25 text-white outline-none resize-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-vault-drv"
+                      className="block text-emerald-100 text-[11px] mb-1"
+                    >
+                      Link Drive / Project trả khách (tuỳ chọn):
+                    </label>
+                    <input
+                      id="admin-vault-drv"
+                      type="url"
+                      value={formVaultDrvUrl}
+                      onChange={(e) => setFormVaultDrvUrl(e.target.value)}
+                      placeholder="https://drive.google.com/..."
+                      className="w-full rounded-full px-3 py-1.5 bg-black/45 border border-emerald-400/25 text-white outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-vault-note"
+                      className="block text-emerald-100 text-[11px] mb-1"
+                    >
+                      Mã code dạng chữ / Ghi chú hướng dẫn trả khách (tuỳ chọn):
+                    </label>
+                    <textarea
+                      id="admin-vault-note"
+                      rows={2}
+                      value={formVaultNote}
+                      onChange={(e) => setFormVaultNote(e.target.value)}
+                      placeholder="VD: Mật khẩu giải nén, link XML, hoặc lời nhắn sau khi mua..."
+                      className="w-full rounded-2xl px-3 py-2 bg-black/45 border border-emerald-400/25 text-white outline-none resize-none"
+                    />
+                  </div>
+                </div>
 
                 <div className="flex gap-2">
                   {editingId && (
@@ -1242,17 +1359,62 @@ export function AdminModals({
                     >
                       <div className="flex items-start justify-between gap-2 pb-2 border-b border-white/10">
                         <div>
-                          <p className="font-mono font-bold text-sm text-[#fde68a]">
-                            {selectedOrder.ticketId}
-                          </p>
-                          <p className="text-[10px] text-slate-400">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-mono font-bold text-sm text-[#fde68a]">
+                              {selectedOrder.ticketId}
+                            </p>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                selectedOrder.status === 'completed'
+                                  ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-400/40'
+                                  : 'bg-amber-600/25 text-amber-200 border border-amber-400/40'
+                              }`}
+                            >
+                              {selectedOrder.status === 'completed'
+                                ? '✓ Đã giao / Đã TT'
+                                : '⏳ Chờ thanh toán'}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 mt-0.5">
                             {selectedOrder.date}
                           </p>
                         </div>
-                        <span className="px-3 py-1 rounded-full bg-[#2a1019] border border-[#e6be70]/60 text-sm font-bold text-[#fde68a]">
-                          ~{selectedOrder.priceDisplay}
+                        <span className="px-3 py-1 rounded-full bg-[#2a1019] border border-[#e6be70]/60 text-sm font-bold text-[#fde68a] shrink-0">
+                          {selectedOrder.amountVnd && selectedOrder.amountVnd >= 1000
+                            ? formatVnd(selectedOrder.amountVnd)
+                            : `~${selectedOrder.priceDisplay}`}
                         </span>
                       </div>
+
+                      {selectedOrder.paymentCode && (
+                        <div className="rounded-xl p-2.5 bg-black/45 border border-emerald-400/30 flex items-center justify-between gap-2 flex-wrap">
+                          <div className="text-[11px]">
+                            <span className="text-slate-400">Mã nội dung CK: </span>
+                            <strong className="font-mono text-[#fde68a]">
+                              {selectedOrder.paymentCode}
+                            </strong>
+                          </div>
+                          {selectedOrder.status !== 'completed' &&
+                            selectedOrder.paymentSessionId && (
+                              <button
+                                type="button"
+                                disabled={
+                                  confirmingOrderId ===
+                                  (selectedOrder.id || selectedOrder.ticketId)
+                                }
+                                onClick={() =>
+                                  void onConfirmOrderPayment(selectedOrder)
+                                }
+                                className="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer transition"
+                              >
+                                {confirmingOrderId ===
+                                (selectedOrder.id || selectedOrder.ticketId)
+                                  ? '⏳ Đang mở khoá...'
+                                  : '✓ Xác nhận đã nhận tiền — Mở code ngay'}
+                              </button>
+                            )}
+                        </div>
+                      )}
 
                       <div className="space-y-1 text-[11px]">
                         <p className="text-white">
@@ -1362,13 +1524,28 @@ export function AdminModals({
                             className="flex-1 text-left p-3 space-y-1.5 cursor-pointer hover:bg-white/5 transition min-w-0"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono font-bold text-[#fde68a]">
-                                {ord.ticketId} • ~{ord.priceDisplay}
+                              <span className="font-mono font-bold text-[#fde68a] truncate">
+                                {ord.ticketId} •{' '}
+                                {ord.amountVnd && ord.amountVnd >= 1000
+                                  ? formatVnd(ord.amountVnd)
+                                  : `~${ord.priceDisplay}`}
                               </span>
-                              <span className="text-[10px] text-slate-400 flex items-center gap-0.5 shrink-0">
-                                <span>Xem chi tiết</span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {ord.paymentCode && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                                      ord.status === 'completed'
+                                        ? 'bg-emerald-600/30 text-emerald-200'
+                                        : 'bg-amber-600/25 text-amber-200'
+                                    }`}
+                                  >
+                                    {ord.status === 'completed'
+                                      ? '✓ Đã mở'
+                                      : ord.paymentCode}
+                                  </span>
+                                )}
                                 <ChevronRight className="w-3.5 h-3.5 text-[#fde68a]" />
-                              </span>
+                              </div>
                             </div>
                             <p className="font-semibold text-white truncate">
                               {ord.client} •{' '}
@@ -1421,6 +1598,156 @@ export function AdminModals({
                 onSubmit={onSaveSystemSettings}
                 className="space-y-2.5 text-xs"
               >
+                {/* CẤU HÌNH THANH TOÁN VIETQR & SEPAY TỰ ĐỘNG */}
+                <div className="rounded-2xl p-3 bg-amber-950/35 border border-[#e6be70]/45 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#fde68a]">
+                      🏦 Thanh Toán Tự Động VietQR &amp; SePay
+                    </span>
+                    {isBankPaymentConfigured(settingsDraft) && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 font-semibold">
+                        ✓ Đã bật QR
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Điền thông tin tài khoản ngân hàng nhận tiền (chỉ gồm STK công
+                    khai — không dán API Key vào đây). Web sẽ tự cộng đúng giá đã nhập
+                    trên từng skill để sinh mã VietQR kèm nội dung{' '}
+                    <strong className="font-mono">VDC...</strong> cho khách.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor="admin-bank-code"
+                        className="block text-amber-100 mb-1"
+                      >
+                        Ngân hàng nhận tiền:
+                      </label>
+                      <select
+                        id="admin-bank-code"
+                        value={settingsDraft.bankCode || ''}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            bankCode: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-full px-3 py-1.5 bg-black/50 text-white border border-[#e6be70]/35 outline-none"
+                      >
+                        <option value="" className="bg-slate-900">
+                          — Chọn ngân hàng —
+                        </option>
+                        {VIETNAM_BANKS.map((b) => (
+                          <option
+                            key={b.code}
+                            value={b.code}
+                            className="bg-slate-900"
+                          >
+                            {b.name} ({b.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="admin-bank-acc-no"
+                        className="block text-amber-100 mb-1"
+                      >
+                        Số tài khoản:
+                      </label>
+                      <input
+                        id="admin-bank-acc-no"
+                        type="text"
+                        inputMode="numeric"
+                        value={settingsDraft.bankAccountNo || ''}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            bankAccountNo: e.target.value,
+                          }))
+                        }
+                        placeholder="VD: 0123456789"
+                        className="w-full rounded-full px-3 py-1.5 bg-black/50 text-white border border-[#e6be70]/35 outline-none"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label
+                        htmlFor="admin-bank-acc-name"
+                        className="block text-amber-100 mb-1"
+                      >
+                        Tên chủ tài khoản (không dấu):
+                      </label>
+                      <input
+                        id="admin-bank-acc-name"
+                        type="text"
+                        value={settingsDraft.bankAccountName || ''}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            bankAccountName: e.target.value.toUpperCase(),
+                          }))
+                        }
+                        placeholder="VD: NGUYEN VAN A"
+                        className="w-full rounded-full px-3 py-1.5 bg-black/50 text-white border border-[#e6be70]/35 outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-expanded={showSepayGuide}
+                    onClick={() => setShowSepayGuide((v) => !v)}
+                    className="w-full py-1.5 px-3 rounded-xl bg-black/40 hover:bg-black/55 border border-[#e6be70]/30 text-[#fde68a] text-[11px] font-semibold text-left flex items-center justify-between cursor-pointer"
+                  >
+                    <span>
+                      📖 Hướng dẫn 4 bước nối SePay + Cloudflare Worker (tự mở code)
+                    </span>
+                    <span>{showSepayGuide ? '▲' : '▼'}</span>
+                  </button>
+
+                  {showSepayGuide && (
+                    <div className="rounded-xl p-3 bg-black/55 border border-white/10 text-[11px] text-slate-200 space-y-1.5 leading-relaxed">
+                      <p>
+                        <strong className="text-[#fde68a]">Bước 1:</strong> Tạo tài
+                        khoản miễn phí tại <strong>my.sepay.vn</strong> và liên kết
+                        ngân hàng ở trên.
+                      </p>
+                      <p>
+                        <strong className="text-[#fde68a]">Bước 2:</strong> Tải khoá
+                        Firebase Service Account (JSON) trong Firebase Console -&gt;
+                        Service Accounts.
+                      </p>
+                      <p>
+                        <strong className="text-[#fde68a]">Bước 3:</strong> Tạo
+                        Cloudflare Worker miễn phí, dán file{' '}
+                        <code className="text-emerald-300">
+                          cloudflare-worker/sepay-webhook.js
+                        </code>{' '}
+                        và đặt 3 Secret: <code className="text-sky-200">SEPAY_WEBHOOK_API_KEY</code>,{' '}
+                        <code className="text-sky-200">FIREBASE_CLIENT_EMAIL</code>,{' '}
+                        <code className="text-sky-200">FIREBASE_PRIVATE_KEY</code> cùng
+                        Project ID <code className="text-amber-200">gen-lang-client-0435351120</code>{' '}
+                        &amp; DB ID{' '}
+                        <code className="text-amber-200 break-all">
+                          ai-studio-vnipcctngnhluqua-607c5916-cac1-4396-8d95-7906cfb7818d
+                        </code>
+                        .
+                      </p>
+                      <p>
+                        <strong className="text-[#fde68a]">Bước 4:</strong> Vào SePay
+                        -&gt; Webhooks -&gt; dán URL Worker + chọn{' '}
+                        <strong>Kiểu chứng thực: API Key</strong> trùng với Secret ở
+                        Bước 3. (Chi tiết từng bước có sẵn trong{' '}
+                        <code className="text-emerald-300">
+                          cloudflare-worker/README.md
+                        </code>
+                        ).
+                      </p>
+                    </div>
+                  )}
+                </div>
+
                 <div className="rounded-2xl p-3 bg-emerald-950/45 border border-emerald-400/40 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-emerald-200">

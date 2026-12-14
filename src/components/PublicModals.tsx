@@ -10,11 +10,13 @@ import {
 } from '../constants';
 import {
   DAILY_FORTUNE_LIMIT,
+  formatOrderSkillLabel,
   isShowcaseSample,
   matchesSampleCategory,
   paginateSamples,
   type FortuneMissBlessing,
 } from '../utils/logic';
+import { formatVnd, isBankPaymentConfigured } from '../utils/payment';
 import type {
   ActiveModalType,
   AspectRatioOption,
@@ -93,6 +95,10 @@ export interface PublicModalsProps {
   talismanSent: boolean;
   onSendFlyingTalisman: () => void;
   onDownloadTicketPng: () => void;
+  onStartAutoPaymentCheckout?: () => void;
+  startingPayment?: boolean;
+  savedReceiptsCount?: number;
+  onOpenSavedReceipts?: () => void;
 
   // Skill Shop (Nơi Mua Skill)
   selectedSkillIds: string[];
@@ -101,6 +107,8 @@ export interface PublicModalsProps {
   skillShopFilter: string;
   setSkillShopFilter: (cat: string) => void;
   skillShopEstimateText: string;
+  skillShopExactVnd?: number;
+  skillShopMissingPriceCodes?: string[];
   skillClientName: string;
   setSkillClientName: (v: string) => void;
   skillClientContact: string;
@@ -179,12 +187,18 @@ export function PublicModals({
   talismanSent,
   onSendFlyingTalisman,
   onDownloadTicketPng,
+  onStartAutoPaymentCheckout,
+  startingPayment = false,
+  savedReceiptsCount = 0,
+  onOpenSavedReceipts,
   selectedSkillIds,
   selectedSkillObjects,
   onToggleUniqueSkill,
   skillShopFilter,
   setSkillShopFilter,
   skillShopEstimateText,
+  skillShopExactVnd = 0,
+  skillShopMissingPriceCodes = [],
   skillClientName,
   setSkillClientName,
   skillClientContact,
@@ -605,9 +619,29 @@ export function PublicModals({
                     {mintedTicket.idea}
                   </p>
                   <p className="text-base font-bold text-[#fde68a] pt-1">
-                    Tạm tính: ~{mintedTicket.priceDisplay}
+                    {mintedTicket.amountVnd && mintedTicket.amountVnd >= 1000
+                      ? `Số tiền: ${formatVnd(mintedTicket.amountVnd)}`
+                      : `Tạm tính: ~${mintedTicket.priceDisplay}`}
                   </p>
                 </div>
+
+                {onStartAutoPaymentCheckout &&
+                  isBankPaymentConfigured(settings) &&
+                  mintedTicket.amountVnd &&
+                  mintedTicket.amountVnd >= 1000 && (
+                    <button
+                      type="button"
+                      disabled={startingPayment}
+                      onClick={onStartAutoPaymentCheckout}
+                      className="w-full py-3 rounded-full bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white font-bold border border-emerald-300/45 shadow-[0_6px_20px_rgba(16,185,129,0.35)] cursor-pointer transition"
+                    >
+                      {startingPayment
+                        ? '⏳ Đang tạo mã VietQR...'
+                        : `💳 Tạo Mã QR Thanh Toán (${formatVnd(
+                            mintedTicket.amountVnd
+                          )})`}
+                    </button>
+                  )}
 
                 <button
                   type="button"
@@ -821,7 +855,7 @@ export function PublicModals({
                     </span>
                     <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
                       {samples.map((s) => {
-                        const label = `${s.code} (${s.title})`;
+                        const label = formatOrderSkillLabel(s);
                         const picked = orderCodes.includes(label);
                         return (
                           <button
@@ -835,6 +869,7 @@ export function PublicModals({
                             }`}
                           >
                             {s.code}
+                            {s.price && s.price > 0 ? ` (${s.price}k)` : ''}
                           </button>
                         );
                       })}
@@ -996,23 +1031,34 @@ export function PublicModals({
           <div
             className={`rounded-3xl p-4 w-full max-w-md max-h-[92vh] overflow-y-auto border shadow-2xl space-y-3.5 ${theme.cardBg}`}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
                   🦋 Nơi Mua Skill
                 </h2>
                 <p className="text-[11px] text-slate-300">
-                  Tuỳ chọn nhiều loại skill • Mỗi mẫu chỉ chọn tối đa 1 (1/1)
+                  Tuỳ chọn nhiều loại skill • Thanh toán QR tự mở khoá code
                 </p>
               </div>
-              <button
-                type="button"
-                aria-label="Đóng Nơi Mua Skill"
-                onClick={() => setActiveModal(null)}
-                className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {savedReceiptsCount > 0 && onOpenSavedReceipts && (
+                  <button
+                    type="button"
+                    onClick={onOpenSavedReceipts}
+                    className="px-2.5 py-1.5 rounded-full bg-emerald-600/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-bold cursor-pointer hover:bg-emerald-600/35"
+                  >
+                    🎁 Code đã mua ({savedReceiptsCount})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Đóng Nơi Mua Skill"
+                  onClick={() => setActiveModal(null)}
+                  className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {mintedTicket ? (
@@ -1043,9 +1089,41 @@ export function PublicModals({
                     </ul>
                   </div>
                   <p className="text-base font-bold text-[#fde68a]">
-                    Tạm tính: ~{mintedTicket.priceDisplay}
+                    {mintedTicket.amountVnd && mintedTicket.amountVnd >= 1000
+                      ? `Tổng thanh toán: ${formatVnd(mintedTicket.amountVnd)}`
+                      : `Tạm tính: ~${mintedTicket.priceDisplay}`}
                   </p>
                 </div>
+
+                {onStartAutoPaymentCheckout && isBankPaymentConfigured(settings) ? (
+                  mintedTicket.amountVnd && mintedTicket.amountVnd >= 1000 ? (
+                    <button
+                      type="button"
+                      disabled={startingPayment}
+                      onClick={onStartAutoPaymentCheckout}
+                      className="w-full py-3 rounded-full bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white font-bold border border-emerald-300/50 shadow-[0_6px_22px_rgba(16,185,129,0.4)] cursor-pointer transition"
+                    >
+                      {startingPayment
+                        ? '⏳ Đang tạo mã QR ngân hàng...'
+                        : `💳 Tạo Mã QR Thanh Toán (${formatVnd(
+                            mintedTicket.amountVnd
+                          )}) — Tự Nhận Code`}
+                    </button>
+                  ) : (
+                    <p className="text-[11px] text-amber-200/90 bg-amber-950/35 border border-amber-400/30 rounded-2xl p-2.5 text-center leading-relaxed">
+                      💡{' '}
+                      {skillShopMissingPriceCodes.length > 0
+                        ? `Mẫu ${skillShopMissingPriceCodes.join(', ')} chưa có giá cố định nên chưa thể tạo mã QR tự động.`
+                        : 'Đơn này chưa có giá cố định cho tất cả mẫu.'}{' '}
+                      Hãy bấm gửi đơn trực tiếp bên dưới để Chủ Các báo giá nhé!
+                    </p>
+                  )
+                ) : (
+                  <p className="text-[11px] text-amber-200/90 bg-amber-950/35 border border-amber-400/30 rounded-2xl p-2.5 text-center leading-relaxed">
+                    💡 Chủ Các chưa điền số tài khoản VietQR. Hãy bấm gửi đơn trực tiếp
+                    bên dưới để nhận mã thanh toán!
+                  </p>
+                )}
 
                 <button
                   type="button"
@@ -1066,6 +1144,14 @@ export function PublicModals({
                   className="w-full py-2.5 rounded-full bg-white/10 border border-[#e6be70]/40 text-[#fde68a] font-semibold cursor-pointer"
                 >
                   🖼️ Tải Thiệp Đơn Skill (.PNG)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMintedTicket(null)}
+                  className="w-full py-1.5 text-slate-400 underline cursor-pointer"
+                >
+                  ← Chỉnh sửa lại danh sách skill
                 </button>
               </div>
             ) : (
@@ -1120,10 +1206,15 @@ export function PublicModals({
                           >
                             {picked ? '✓ 1/1' : '+ Chọn'}
                           </span>
+                          {s.hasAutoDelivery && (
+                            <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-emerald-700/90 text-white text-[8px] font-bold">
+                              ⚡ Tự giao
+                            </span>
+                          )}
                         </div>
                         <div className="p-1.5 bg-black/50 text-center space-y-0.5">
                           <p className="text-[10px] font-bold text-[#fde68a] truncate">
-                            {s.code} • {s.category}
+                            {s.code} • {s.price && s.price > 0 ? `${s.price}k` : 'Chưa có giá'}
                           </p>
                           <p className="text-[9px] text-slate-300 truncate">
                             {s.title}
@@ -1146,7 +1237,7 @@ export function PublicModals({
                   </button>
                 )}
 
-                <div className="rounded-2xl p-2.5 bg-black/35 border border-white/10 flex items-center justify-between">
+                <div className="rounded-2xl p-2.5 bg-black/35 border border-white/10 flex items-center justify-between gap-2">
                   <span className="text-slate-300">
                     Số loại skill đã chọn:{' '}
                     <strong className="text-[#fde68a]">
@@ -1154,8 +1245,10 @@ export function PublicModals({
                     </strong>{' '}
                     (mỗi mẫu x1)
                   </span>
-                  <span className="font-bold text-[#fde68a]">
-                    ~{skillShopEstimateText}
+                  <span className="font-bold text-[#fde68a] text-right">
+                    {skillShopExactVnd >= 1000
+                      ? formatVnd(skillShopExactVnd)
+                      : skillShopEstimateText}
                   </span>
                 </div>
 
@@ -1223,6 +1316,16 @@ export function PublicModals({
                   </span>
                 </button>
 
+                {selectedSkillObjects.length > 0 &&
+                  skillShopMissingPriceCodes.length > 0 && (
+                    <p className="text-[11px] text-amber-200/95 bg-amber-950/40 border border-amber-400/35 rounded-2xl p-2.5 leading-relaxed">
+                      💡 Mẫu{' '}
+                      <strong>{skillShopMissingPriceCodes.join(', ')}</strong>{' '}
+                      chưa được Chủ Các nhập giá nên chưa thể tạo mã QR tự động
+                      (bấm chốt sẽ gửi đơn để Chủ Các báo giá).
+                    </p>
+                  )}
+
                 {skillError && (
                   <p role="alert" className="text-rose-300 text-[11px]">
                     {skillError}
@@ -1231,10 +1334,27 @@ export function PublicModals({
 
                 <button
                   type="submit"
-                  className={`w-full py-3 rounded-full font-bold cursor-pointer ${theme.primaryBtn}`}
+                  disabled={startingPayment}
+                  className={`w-full py-3 rounded-full font-bold cursor-pointer transition ${
+                    isBankPaymentConfigured(settings) && skillShopExactVnd >= 1000
+                      ? 'bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white border border-emerald-300/50 shadow-[0_6px_22px_rgba(16,185,129,0.4)]'
+                      : theme.primaryBtn
+                  }`}
                 >
-                  🦋 Chốt Thĩnh {selectedSkillObjects.length} Skill (~
-                  {skillShopEstimateText})
+                  {startingPayment
+                    ? '⏳ Đang tạo mã QR ngân hàng...'
+                    : isBankPaymentConfigured(settings) &&
+                      skillShopExactVnd >= 1000
+                    ? `💳 Thanh Toán QR (${formatVnd(
+                        skillShopExactVnd
+                      )}) — Tự Nhận Code`
+                    : selectedSkillObjects.length > 0
+                    ? `🦋 Chốt Thĩnh ${selectedSkillObjects.length} Skill (${
+                        skillShopExactVnd >= 1000
+                          ? formatVnd(skillShopExactVnd)
+                          : skillShopEstimateText
+                      })`
+                    : '🦋 Chốt Thĩnh Skill'}
                 </button>
               </form>
             )}

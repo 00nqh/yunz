@@ -64,6 +64,16 @@ service cloud.firestore {
         && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 200));
     }
 
+    function isValidIdList(arr, maxItems) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || isValidId(arr[0]));
+    }
+
+    function isValidPaymentCode(code) {
+      return code is string && code.size() >= 8 && code.size() <= 20 && code.matches('^VDC[A-Z0-9]{5,12}$');
+    }
+
     // ==================== VALIDATION BLUEPRINTS ====================
     function isValidPavilionSettings(data) {
       return data.keys().hasAll([
@@ -74,7 +84,9 @@ service cloud.firestore {
           'splashTitle', 'splashSubtitle', 'splashQuote', 'pavilionName',
           'subQuote', 'marqueeText', 'vipPasscode', 'customMp3Url',
           'socialDiscord', 'socialFacebook', 'socialTiktok',
-          'tradeNotice', 'priceReference', 'hideDefaultTracks', 'updatedAt'
+          'tradeNotice', 'priceReference', 'hideDefaultTracks',
+          'bankCode', 'bankAccountNo', 'bankAccountName', 'defaultSkillPriceK',
+          'updatedAt'
         ])
         && data.splashTitle is string && data.splashTitle.size() >= 1 && data.splashTitle.size() <= 120
         && data.splashSubtitle is string && data.splashSubtitle.size() >= 1 && data.splashSubtitle.size() <= 120
@@ -90,6 +102,18 @@ service cloud.firestore {
         && (!('tradeNotice' in data) || (data.tradeNotice is string && data.tradeNotice.size() <= 3000))
         && (!('priceReference' in data) || (data.priceReference is string && data.priceReference.size() <= 3000))
         && data.hideDefaultTracks is bool
+        && (!('bankCode' in data) || (
+          data.bankCode is string
+          && data.bankCode.size() <= 16
+          && (data.bankCode.size() == 0 || data.bankCode.matches('^[A-Z0-9]+$'))
+        ))
+        && (!('bankAccountNo' in data) || (
+          data.bankAccountNo is string
+          && data.bankAccountNo.size() <= 32
+          && (data.bankAccountNo.size() == 0 || data.bankAccountNo.matches('^[a-zA-Z0-9]+$'))
+        ))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 80))
+        && (!('defaultSkillPriceK' in data) || (data.defaultSkillPriceK is int && data.defaultSkillPriceK >= 1 && data.defaultSkillPriceK <= 10000))
         && data.updatedAt is timestamp;
     }
 
@@ -121,7 +145,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'code', 'title', 'category', 'aspect', 'duration',
           'software', 'desc', 'likes', 'price', 'isNew', 'isDemo', 'isPublic',
-          'scene', 'codeType', 'locked', 'videoUrl', 'thumbUrl',
+          'scene', 'codeType', 'locked', 'hasAutoDelivery', 'videoUrl', 'thumbUrl',
           'qrUrls', 'drvUrl', 'vipPin', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == sampleId && isValidId(data.id)
@@ -140,11 +164,48 @@ service cloud.firestore {
         && data.scene is string && isValidScene(data.scene)
         && data.codeType is string && isValidCodeType(data.codeType)
         && data.locked is bool
+        && (!('hasAutoDelivery' in data) || data.hasAutoDelivery is bool)
         && (!('videoUrl' in data) || isSafeOptionalUrl(data.videoUrl, 1500))
         && (!('thumbUrl' in data) || isSafeOptionalUrl(data.thumbUrl, 1500))
         && (!('qrUrls' in data) || isValidUrlList(data.qrUrls, 10))
         && (!('drvUrl' in data) || isSafeOptionalUrl(data.drvUrl, 1500))
         && (!('vipPin' in data) || (data.vipPin is string && data.vipPin.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSampleVault(data, sampleId) {
+      return data.keys().hasAll(['sampleId', 'qrUrls', 'drvUrl', 'deliveryNote', 'updatedAt'])
+        && data.keys().hasOnly(['sampleId', 'qrUrls', 'drvUrl', 'deliveryNote', 'updatedAt'])
+        && data.sampleId is string && data.sampleId == sampleId && isValidId(data.sampleId)
+        && isValidUrlList(data.qrUrls, 10)
+        && isSafeOptionalUrl(data.drvUrl, 1500)
+        && data.deliveryNote is string && data.deliveryNote.size() <= 1000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentSession(data, sessionId) {
+      return data.keys().hasAll([
+          'id', 'orderId', 'ticketId', 'paymentCode', 'amountVnd', 'paidAmountVnd',
+          'status', 'sampleIds', 'itemLabels', 'sepayTxId', 'deliveredItems',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderId', 'ticketId', 'paymentCode', 'amountVnd', 'paidAmountVnd',
+          'status', 'sampleIds', 'itemLabels', 'sepayTxId', 'deliveredItems',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == sessionId && isValidId(data.id) && data.id.size() >= 32
+        && data.orderId is string && isValidId(data.orderId)
+        && data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 32
+        && isValidPaymentCode(data.paymentCode)
+        && data.amountVnd is int && data.amountVnd >= 1000 && data.amountVnd <= 50000000
+        && data.paidAmountVnd is int && data.paidAmountVnd >= 0 && data.paidAmountVnd <= 50000000
+        && data.status in ['pending', 'paid', 'expired']
+        && isValidIdList(data.sampleIds, 30)
+        && isValidCodeLabelList(data.itemLabels, 30)
+        && data.sepayTxId is string && data.sepayTxId.size() <= 80
+        && data.deliveredItems is list && data.deliveredItems.size() <= 30
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -199,7 +260,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ticketId', 'date', 'client', 'contact', 'serviceName',
           'qty', 'vibe', 'aspect', 'codes', 'needPrivacy', 'idea',
-          'priceDisplay', 'status', 'createdAt'
+          'priceDisplay', 'status', 'paymentSessionId', 'paymentCode',
+          'amountVnd', 'sampleIds', 'createdAt'
         ])
         && data.id is string && data.id == orderId && isValidId(data.id)
         && data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 32
@@ -215,6 +277,17 @@ service cloud.firestore {
         && data.idea is string && data.idea.size() >= 1 && data.idea.size() <= 1200
         && data.priceDisplay is string && data.priceDisplay.size() >= 1 && data.priceDisplay.size() <= 60
         && data.status in ['pending', 'completed', 'cancelled']
+        && (!('paymentSessionId' in data) || (
+          data.paymentSessionId is string
+          && data.paymentSessionId.size() <= 128
+          && (data.paymentSessionId.size() == 0 || isValidId(data.paymentSessionId))
+        ))
+        && (!('paymentCode' in data) || (
+          data.paymentCode is string
+          && (data.paymentCode.size() == 0 || isValidPaymentCode(data.paymentCode))
+        ))
+        && (!('amountVnd' in data) || (data.amountVnd is int && data.amountVnd >= 0 && data.amountVnd <= 50000000))
+        && (!('sampleIds' in data) || isValidIdList(data.sampleIds, 30))
         && data.createdAt is timestamp;
     }
 
@@ -289,6 +362,47 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(sampleId) && isAdmin();
+    }
+
+    // Admin-only secret delivery vault (ZERO public reads/writes; unlocked via server worker or Admin)
+    match /sampleVault/{sampleId} {
+      allow get: if isValidId(sampleId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(sampleId)
+        && isValidSampleVault(incoming(), sampleId)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(sampleId)
+        && isValidSampleVault(incoming(), sampleId)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(sampleId) && isAdmin();
+    }
+
+    // Capability-scoped PII-free VietQR payment sessions
+    // Clients can create a pending session & subscribe to their own unguessable 128-bit sessionId;
+    // ONLY Admin (manual fallback) or trusted server-side Service Account Worker can mark paid & attach deliveredItems.
+    match /paymentSessions/{sessionId} {
+      allow get: if isValidId(sessionId) && (
+        isAdmin() ||
+        (sessionId.size() >= 32 && (resource == null || existing().paymentCode is string))
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(sessionId)
+        && sessionId.size() >= 32
+        && isValidPaymentSession(incoming(), sessionId)
+        && incoming().status == 'pending'
+        && incoming().paidAmountVnd == 0
+        && incoming().sepayTxId == ''
+        && incoming().deliveredItems.size() == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(sessionId)
+        && isValidPaymentSession(incoming(), sessionId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(sessionId) && isAdmin();
     }
 
     // Active skill battle poll

@@ -49,15 +49,18 @@ import type {
   ActiveModalType,
   AspectRatioOption,
   CustomTrackRecord,
+  DeliveredCodeItem,
   GuestNote,
   GuestbookTabType,
   OrderServiceId,
   OrderTicket,
   PavilionSettings,
+  PaymentSession,
   PlayableTrack,
   QrAsset,
   SampleCodeType,
   SampleItem,
+  SavedPaymentReceipt,
   SkillPoll,
   StudioTabType,
   ThemeMode,
@@ -67,14 +70,28 @@ import {
   buildGuestNoteFirestoreFields,
   buildOrderFirestoreFields,
   buildPavilionSettingsFields,
+  buildPaymentSessionCreateFields,
   buildPollFirestoreFields,
   buildPrivateSettingsFields,
   buildSampleFirestoreFields,
+  buildSampleVaultFirestoreFields,
   isOwnerAdminUser,
   parseQrUrlsInput,
+  sanitizeDeliveredItems,
   sanitizeExternalUrl,
   sanitizeFirestoreId,
 } from './utils/firestorePayloads';
+import {
+  calculateExactCheckoutAmountVnd,
+  formatVnd,
+  generatePaymentCode,
+  generatePaymentSessionId,
+  getUnpricedSamples,
+  isBankPaymentConfigured,
+  sanitizeBankAccountName,
+  sanitizeBankAccountNo,
+  sanitizeBankCode,
+} from './utils/payment';
 import {
   inferUploadFileExtension,
   isCloudinaryConfigured,
@@ -98,6 +115,7 @@ import {
   lookupOrders,
   normalizeSettings,
   paginateSamples,
+  resolveOrderSelectedSkills,
   resolveOrderStyle,
   rollFortuneOutcome,
   sanitizeSamplePrice,
@@ -125,6 +143,7 @@ import { CelestialBackdropCanvas } from './components/CelestialBackdropCanvas';
 import { CultivationSampleViewport } from './components/CultivationSampleViewport';
 import { PublicModals } from './components/PublicModals';
 import { AdminModals } from './components/AdminModals';
+import { PaymentCheckoutModal } from './components/PaymentCheckoutModal';
 
 function timestampToMs(val: unknown): number {
   if (val instanceof Timestamp) return val.toMillis();
@@ -347,6 +366,24 @@ export default function App() {
   const [formVipPin, setFormVipPin] = useState('');
   const [formVideoUrl, setFormVideoUrl] = useState('');
   const [formQrUrlsText, setFormQrUrlsText] = useState('');
+  const [formVaultQrUrlsText, setFormVaultQrUrlsText] = useState('');
+  const [formVaultDrvUrl, setFormVaultDrvUrl] = useState('');
+  const [formVaultNote, setFormVaultNote] = useState('');
+  const [pendingVaultQrFiles, setPendingVaultQrFiles] = useState<File[]>([]);
+  const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+  const [activePaymentSessionId, setActivePaymentSessionId] = useState<string | null>(
+    null
+  );
+  const [activePaymentSession, setActivePaymentSession] =
+    useState<PaymentSession | null>(null);
+  const [loadingPaymentSession, setLoadingPaymentSession] = useState(false);
+  const [startingPayment, setStartingPayment] = useState(false);
+  const [savedPaymentReceipts, setSavedPaymentReceipts] = useState<
+    SavedPaymentReceipt[]
+  >(() =>
+    safeGetStorage<SavedPaymentReceipt[]>('vdc_saved_payment_receipts_v1', [])
+  );
+  const prevPaymentStatusRef = useRef<string | null>(null);
   const [pendingVideoFile, setPendingVideoFile] = useState<File | null>(null);
   const [pendingVideoThumbBlob, setPendingVideoThumbBlob] =
     useState<Blob | null>(null);
@@ -610,6 +647,13 @@ export default function App() {
             socialTiktok: typeof d.socialTiktok === 'string' ? d.socialTiktok : prev.socialTiktok,
             tradeNotice: typeof d.tradeNotice === 'string' ? d.tradeNotice : prev.tradeNotice,
             priceReference: typeof d.priceReference === 'string' ? d.priceReference : prev.priceReference,
+            bankCode: typeof d.bankCode === 'string' ? d.bankCode : prev.bankCode,
+            bankAccountNo:
+              typeof d.bankAccountNo === 'string' ? d.bankAccountNo : prev.bankAccountNo,
+            bankAccountName:
+              typeof d.bankAccountName === 'string'
+                ? d.bankAccountName
+                : prev.bankAccountName,
           })
         );
       },
@@ -682,6 +726,7 @@ export default function App() {
               scene: (d.scene || 'lanterns') as SampleItem['scene'],
               codeType: (d.codeType || 'none') as SampleCodeType,
               locked: Boolean(d.locked),
+              hasAutoDelivery: Boolean(d.hasAutoDelivery),
               videoUrl: typeof d.videoUrl === 'string' && d.videoUrl ? d.videoUrl : undefined,
               thumbUrl: typeof d.thumbUrl === 'string' && d.thumbUrl ? d.thumbUrl : undefined,
               qrUrls: Array.isArray(d.qrUrls)
@@ -804,6 +849,14 @@ export default function App() {
               idea: String(d.idea || ''),
               priceDisplay: String(d.priceDisplay || ''),
               status: (d.status || 'pending') as OrderTicket['status'],
+              paymentSessionId:
+                typeof d.paymentSessionId === 'string' ? d.paymentSessionId : '',
+              paymentCode:
+                typeof d.paymentCode === 'string' ? d.paymentCode : '',
+              amountVnd: typeof d.amountVnd === 'number' ? d.amountVnd : 0,
+              sampleIds: Array.isArray(d.sampleIds)
+                ? d.sampleIds.filter((s): s is string => typeof s === 'string')
+                : [],
               createdAtMs: timestampToMs(d.createdAt),
             };
           })
@@ -843,6 +896,106 @@ export default function App() {
       unsubOrders();
     };
   }, [authReady, isOwnerUnlocked]);
+
+  // Persist buyer's saved VietQR payment receipts locally so they can re-open paid codes anytime
+  useEffect(() => {
+    safeSetStorage('vdc_saved_payment_receipts_v1', savedPaymentReceipts.slice(0, 20));
+  }, [savedPaymentReceipts]);
+
+  // Real-time listener for active VietQR PaymentSession (/paymentSessions/{sessionId})
+  useEffect(() => {
+    if (!authReady || !activePaymentSessionId) {
+      setActivePaymentSession(null);
+      setLoadingPaymentSession(false);
+      prevPaymentStatusRef.current = null;
+      return;
+    }
+
+    setLoadingPaymentSession(true);
+    const unsubSession = onSnapshot(
+      doc(db, 'paymentSessions', activePaymentSessionId),
+      (snap) => {
+        setLoadingPaymentSession(false);
+        if (!snap.exists()) {
+          setActivePaymentSession(null);
+          return;
+        }
+        const d = snap.data();
+        const rawItems = Array.isArray(d.deliveredItems) ? d.deliveredItems : [];
+        const deliveredItems: DeliveredCodeItem[] = rawItems.map((it) => {
+          const obj = (it && typeof it === 'object' ? it : {}) as Record<string, unknown>;
+          return {
+            sampleId: String(obj.sampleId || ''),
+            code: String(obj.code || '#S01'),
+            title: String(obj.title || 'Mẫu Code'),
+            qrUrls: Array.isArray(obj.qrUrls)
+              ? obj.qrUrls.filter((u): u is string => typeof u === 'string')
+              : [],
+            drvUrl: typeof obj.drvUrl === 'string' ? obj.drvUrl : '',
+            deliveryNote: typeof obj.deliveryNote === 'string' ? obj.deliveryNote : '',
+          };
+        });
+
+        const parsed: PaymentSession = {
+          id: snap.id,
+          orderId: String(d.orderId || ''),
+          ticketId: String(d.ticketId || ''),
+          paymentCode: String(d.paymentCode || ''),
+          amountVnd: Number(d.amountVnd) || 0,
+          paidAmountVnd: Number(d.paidAmountVnd) || 0,
+          status: (d.status || 'pending') as PaymentSession['status'],
+          sampleIds: Array.isArray(d.sampleIds)
+            ? d.sampleIds.filter((s): s is string => typeof s === 'string')
+            : [],
+          itemLabels: Array.isArray(d.itemLabels)
+            ? d.itemLabels.filter((s): s is string => typeof s === 'string')
+            : [],
+          sepayTxId: String(d.sepayTxId || ''),
+          deliveredItems,
+          createdAtMs: timestampToMs(d.createdAt),
+          updatedAtMs: timestampToMs(d.updatedAt),
+        };
+
+        if (
+          prevPaymentStatusRef.current === 'pending' &&
+          parsed.status === 'paid'
+        ) {
+          triggerToast('🎉 Thanh toán thành công! Toàn bộ Code đã tự động mở khoá!');
+        }
+        prevPaymentStatusRef.current = parsed.status;
+        setActivePaymentSession(parsed);
+
+        setSavedPaymentReceipts((prev) => {
+          const exists = prev.some((r) => r.sessionId === parsed.id);
+          const nextEntry: SavedPaymentReceipt = {
+            sessionId: parsed.id,
+            paymentCode: parsed.paymentCode,
+            ticketId: parsed.ticketId,
+            amountVnd: parsed.amountVnd,
+            itemLabels: parsed.itemLabels,
+            status: parsed.status,
+            savedAtMs: Date.now(),
+          };
+          if (!exists) return [nextEntry, ...prev].slice(0, 20);
+          return prev.map((r) =>
+            r.sessionId === parsed.id ? { ...r, status: parsed.status } : r
+          );
+        });
+      },
+      (error) => {
+        setLoadingPaymentSession(false);
+        handleFirestoreError(
+          error,
+          OperationType.GET,
+          `paymentSessions/${activePaymentSessionId}`
+        );
+      }
+    );
+
+    return () => {
+      unsubSession();
+    };
+  }, [authReady, activePaymentSessionId, triggerToast]);
 
   // Hydrate custom music blobs from IndexedDB and revoke on unmount
   useEffect(() => {
@@ -1373,6 +1526,99 @@ export default function App() {
     [selectedSkillObjects]
   );
 
+  const skillShopExactVnd = useMemo(
+    () => calculateExactCheckoutAmountVnd(selectedSkillObjects),
+    [selectedSkillObjects]
+  );
+
+  const skillShopMissingPriceCodes = useMemo(
+    () => getUnpricedSamples(selectedSkillObjects).map((s) => s.code),
+    [selectedSkillObjects]
+  );
+
+  const startAutoPaymentForTicket = async (ticket: OrderTicket) => {
+    if (!isBankPaymentConfigured(settings)) {
+      triggerToast('⚠️ Chủ Các chưa cấu hình tài khoản ngân hàng VietQR!');
+      setMintedTicket(ticket);
+      return;
+    }
+    const exactVnd = ticket.amountVnd || 0;
+    if (!exactVnd || exactVnd < 1000) {
+      triggerToast('⚠️ Đơn này chưa có số tiền cố định để tạo mã VietQR.');
+      setMintedTicket(ticket);
+      return;
+    }
+
+    setStartingPayment(true);
+    const orderDocId = sanitizeFirestoreId(
+      `ord_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      'ord'
+    );
+    const sessionId = generatePaymentSessionId();
+    const paymentCode = generatePaymentCode();
+    const sampleIds = Array.isArray(ticket.sampleIds) ? ticket.sampleIds : [];
+
+    const ticketWithPayment: OrderTicket = {
+      ...ticket,
+      id: orderDocId,
+      status: 'pending',
+      paymentSessionId: sessionId,
+      paymentCode,
+      amountVnd: exactVnd,
+      sampleIds,
+    };
+
+    try {
+      const orderPayload = buildOrderFirestoreFields(ticketWithPayment, orderDocId);
+      await setDoc(doc(db, 'orders', orderDocId), {
+        ...orderPayload,
+        createdAt: serverTimestamp(),
+      });
+
+      const sessionPayload = buildPaymentSessionCreateFields({
+        sessionId,
+        orderId: orderDocId,
+        ticketId: ticketWithPayment.ticketId,
+        paymentCode,
+        amountVnd: exactVnd,
+        sampleIds,
+        itemLabels: ticketWithPayment.codes.length
+          ? ticketWithPayment.codes
+          : [`${ticketWithPayment.serviceName} (x${ticketWithPayment.qty})`],
+      });
+      await setDoc(doc(db, 'paymentSessions', sessionId), {
+        ...sessionPayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      setLocalOrdersInbox((prev) => [ticketWithPayment, ...prev]);
+      const newReceipt: SavedPaymentReceipt = {
+        sessionId,
+        paymentCode,
+        ticketId: ticketWithPayment.ticketId,
+        amountVnd: exactVnd,
+        itemLabels: sessionPayload.itemLabels,
+        status: 'pending',
+        savedAtMs: Date.now(),
+      };
+      setSavedPaymentReceipts((prev) => [newReceipt, ...prev].slice(0, 20));
+      setActivePaymentSessionId(sessionId);
+      setMintedTicket(null);
+      setActiveModal('paymentCheckout');
+      triggerToast(`💳 Đã tạo mã VietQR ${paymentCode} — quét xong code tự mở!`);
+    } catch (error) {
+      setMintedTicket(ticket);
+      handleFirestoreError(
+        error,
+        OperationType.CREATE,
+        `paymentSessions/${sessionId}`
+      );
+    } finally {
+      setStartingPayment(false);
+    }
+  };
+
   const handleMintSkillShopOrder = (e: React.FormEvent) => {
     e.preventDefault();
     const err = validateSkillShopOrder({
@@ -1388,7 +1634,7 @@ export default function App() {
 
     setSkillError('');
     setTalismanSent(false);
-    setMintedTicket({
+    const newTicket: OrderTicket = {
       ticketId: `#SK-${Math.floor(1000 + Math.random() * 9000)}`,
       date: new Date().toLocaleString('vi-VN'),
       client: skillClientName.trim(),
@@ -1402,8 +1648,19 @@ export default function App() {
       idea:
         skillClientNote.trim() ||
         'Thĩnh các mẫu skill đã tích chọn trên trang.',
-      priceDisplay: skillShopEstimateText,
-    });
+      priceDisplay:
+        skillShopExactVnd >= 1000
+          ? formatVnd(skillShopExactVnd)
+          : skillShopEstimateText,
+      amountVnd: skillShopExactVnd,
+      sampleIds: selectedSkillObjects.map((s) => s.id),
+    };
+
+    if (isBankPaymentConfigured(settings) && skillShopExactVnd >= 1000) {
+      void startAutoPaymentForTicket(newTicket);
+      return;
+    }
+    setMintedTicket(newTicket);
   };
 
   /* -------------------- ĐÀI KHẮC NGỌC GIẢN — THĨNH MẪU -------------------- */
@@ -1435,8 +1692,18 @@ export default function App() {
     setOrderError('');
     setTalismanSent(false);
     const resolvedVibe = resolveOrderStyle(orderService, orderStyle);
+    const matchedSamples = resolveOrderSelectedSkills(orderCodes, samples)
+      .map((r) => r.sample)
+      .filter((s): s is SampleItem => Boolean(s));
+    const matchedSampleIds = matchedSamples.map((s) => s.id);
+    const exactOrderVnd =
+      orderService === 'edit_req'
+        ? 35000 * orderQty
+        : orderService === 'input_code'
+        ? 15000 * orderQty
+        : calculateExactCheckoutAmountVnd(matchedSamples);
 
-    setMintedTicket({
+    const newTicket: OrderTicket = {
       ticketId: `#NG-${Math.floor(1000 + Math.random() * 9000)}`,
       date: new Date().toLocaleString('vi-VN'),
       client: orderClientName.trim(),
@@ -1448,8 +1715,38 @@ export default function App() {
       codes: orderCodes,
       needPrivacy: orderNeedPrivacy,
       idea: orderMusicIdea.trim(),
-      priceDisplay: currentEstimate.priceDisplay,
+      priceDisplay:
+        exactOrderVnd >= 1000
+          ? formatVnd(exactOrderVnd)
+          : currentEstimate.priceDisplay,
+      amountVnd: exactOrderVnd >= 1000 ? exactOrderVnd : 0,
+      sampleIds: matchedSampleIds,
+    };
+
+    if (
+      orderService === 'remake_skill' &&
+      isBankPaymentConfigured(settings) &&
+      exactOrderVnd >= 1000
+    ) {
+      void startAutoPaymentForTicket(newTicket);
+      return;
+    }
+    setMintedTicket(newTicket);
+  };
+
+  const handleStartAutoPaymentCheckout = async () => {
+    if (!mintedTicket) return;
+    await startAutoPaymentForTicket({
+      ...mintedTicket,
+      amountVnd: mintedTicket.amountVnd || skillShopExactVnd,
     });
+  };
+
+  const handleOpenSavedReceipts = () => {
+    if (savedPaymentReceipts.length > 0 && !activePaymentSessionId) {
+      setActivePaymentSessionId(savedPaymentReceipts[0].sessionId);
+    }
+    setActiveModal('paymentCheckout');
   };
 
   const handleSendFlyingTalisman = async () => {
@@ -1674,6 +1971,10 @@ export default function App() {
     setFormVipPin('');
     setFormVideoUrl('');
     setFormQrUrlsText('');
+    setFormVaultQrUrlsText('');
+    setFormVaultDrvUrl('');
+    setFormVaultNote('');
+    setPendingVaultQrFiles([]);
     setPendingVideoFile(null);
     setPendingVideoThumbBlob(null);
     setPendingVideoPreview('');
@@ -1826,6 +2127,46 @@ export default function App() {
             : existing?.qrUrls || []
           : [];
 
+      const parsedVaultQrUrls = parseQrUrlsInput(formVaultQrUrlsText);
+      const uploadedVaultQrUrls: string[] = [];
+      if (pendingVaultQrFiles.length > 0 && isOwnerUnlocked) {
+        if (!cloudinaryConfigured) {
+          triggerToast(
+            '⚠️ Hãy cài Cloudinary trong tab Tuỳ Chỉnh để tải ảnh QR lên Kho Code Tự Giao (hoặc dán link https://)!'
+          );
+          return;
+        }
+        try {
+          for (let i = 0; i < pendingVaultQrFiles.length; i++) {
+            const up = await uploadBlobToCloudinary(pendingVaultQrFiles[i], {
+              cloudName: settings.cloudinaryCloudName || '',
+              uploadPreset: settings.cloudinaryUploadPreset || '',
+              resourceType: 'image',
+              fileName: `${id}_vault_qr_${i + 1}.png`,
+              folder: 'van_diep_cac/vault_qr',
+            });
+            uploadedVaultQrUrls.push(up.secureUrl);
+          }
+        } catch (uploadErr) {
+          triggerToast(
+            `⚠️ ${
+              uploadErr instanceof Error
+                ? uploadErr.message
+                : 'Lỗi tải ảnh QR Kho Code lên Cloudinary!'
+            }`
+          );
+          return;
+        }
+      }
+
+      const finalVaultQrUrls = [...parsedVaultQrUrls, ...uploadedVaultQrUrls].slice(0, 10);
+      const finalVaultDrvUrl = sanitizeExternalUrl(formVaultDrvUrl, 1500);
+      const finalVaultNote = formVaultNote.trim().slice(0, 1000);
+      const hasAutoDelivery =
+        finalVaultQrUrls.length > 0 ||
+        finalVaultDrvUrl.length > 0 ||
+        finalVaultNote.length > 0;
+
       const sampleRecord: SampleItem = {
         id,
         code,
@@ -1853,6 +2194,7 @@ export default function App() {
         drvUrl: formMode === 'long_drv' ? formDrvUrl.trim() : '',
         locked: formMode === 'vip_locked',
         vipPin: formMode === 'vip_locked' ? formVipPin.trim() : '',
+        hasAutoDelivery,
         isCloudSynced: isOwnerUnlocked,
       };
 
@@ -1870,6 +2212,22 @@ export default function App() {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+        }
+
+        const vaultRef = doc(db, 'sampleVault', id);
+        if (hasAutoDelivery) {
+          const vaultFields = buildSampleVaultFirestoreFields({
+            sampleId: id,
+            qrUrls: finalVaultQrUrls,
+            drvUrl: finalVaultDrvUrl,
+            deliveryNote: finalVaultNote,
+          });
+          await setDoc(vaultRef, {
+            ...vaultFields,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (existing?.hasAutoDelivery) {
+          await deleteDoc(vaultRef).catch(() => {});
         }
       }
 
@@ -1890,7 +2248,9 @@ export default function App() {
           ? `☁️ Đã cập nhật & đồng bộ mẫu ${code}!`
           : savedExternalVideoUrl
           ? isShowcaseSample(sampleRecord)
-            ? `☁️ Đã tải & đồng bộ ${code} lên đám mây cho mọi khách!`
+            ? hasAutoDelivery
+              ? `☁️ Đã đăng ${code} kèm Kho Code Tự Giao bảo mật!`
+              : `☁️ Đã tải & đồng bộ ${code} lên đám mây cho mọi khách!`
             : `🎲 Đã đồng bộ ${code} vào Gieo Quẻ Code (ẩn khỏi Trưng Bày)!`
           : `✨ Đã lưu ${code} trên máy này (cài Cloudinary để tự đẩy lên mây!)`
       );
@@ -1925,12 +2285,34 @@ export default function App() {
     setFormVipPin(s.vipPin || '');
     setFormVideoUrl(s.videoUrl || '');
     setFormQrUrlsText(Array.isArray(s.qrUrls) ? s.qrUrls.join('\n') : '');
+    setFormVaultQrUrlsText('');
+    setFormVaultDrvUrl('');
+    setFormVaultNote('');
+    setPendingVaultQrFiles([]);
     setPendingVideoFile(null);
     setPendingVideoThumbBlob(null);
     setPendingVideoPreview('');
     setPendingQrFiles([]);
     setDetectedDuration(s.duration || 3.0);
     setStudioTab('upload');
+
+    if (isOwnerUnlocked) {
+      void getDoc(doc(db, 'sampleVault', s.id))
+        .then((snap) => {
+          if (!snap.exists()) return;
+          const v = snap.data();
+          setFormVaultQrUrlsText(
+            Array.isArray(v.qrUrls)
+              ? v.qrUrls.filter((u): u is string => typeof u === 'string').join('\n')
+              : ''
+          );
+          setFormVaultDrvUrl(typeof v.drvUrl === 'string' ? v.drvUrl : '');
+          setFormVaultNote(typeof v.deliveryNote === 'string' ? v.deliveryNote : '');
+        })
+        .catch(() => {
+          // Ignore if no vault exists yet
+        });
+    }
   };
 
   const handleQuickUpdateSamplePrice = async (
@@ -1953,7 +2335,7 @@ export default function App() {
       );
       triggerToast(
         `💰 Đã cập nhật giá ${sample.code}: ${
-          nextPrice > 0 ? `${nextPrice}k` : 'Mặc định 5–7k'
+          nextPrice > 0 ? `${nextPrice}k` : 'Chưa nhập giá'
         }`
       );
     } catch (error) {
@@ -1974,6 +2356,7 @@ export default function App() {
     if (sample.isCloudSynced && isOwnerUnlocked) {
       try {
         await deleteDoc(doc(db, 'samples', sample.id));
+        await deleteDoc(doc(db, 'sampleVault', sample.id)).catch(() => {});
       } catch (error) {
         handleFirestoreError(
           error,
@@ -2448,6 +2831,9 @@ export default function App() {
       discordWebhook: cleanWebhook,
       cloudinaryCloudName: sanitizedCloud.cloudName,
       cloudinaryUploadPreset: sanitizedCloud.uploadPreset,
+      bankCode: sanitizeBankCode(settingsDraft.bankCode),
+      bankAccountNo: sanitizeBankAccountNo(settingsDraft.bankAccountNo),
+      bankAccountName: sanitizeBankAccountName(settingsDraft.bankAccountName),
     };
 
     if (isOwnerUnlocked) {
@@ -2471,10 +2857,77 @@ export default function App() {
     setSettings(nextSettings);
     setSettingsDraft(nextSettings);
     triggerToast(
-      sanitizedCloud.cloudName && sanitizedCloud.uploadPreset
+      isBankPaymentConfigured(nextSettings)
+        ? '☁️ Đã lưu tuỳ chỉnh & bật Thanh Toán QR Ngân Hàng!'
+        : sanitizedCloud.cloudName && sanitizedCloud.uploadPreset
         ? '☁️ Đã lưu tuỳ chỉnh & kết nối Kho Video Cloudinary!'
         : '☁️ Đã lưu & đồng bộ toàn bộ tuỳ chỉnh Động Phủ!'
     );
+  };
+
+  const handleConfirmOrderPayment = async (order: OrderTicket) => {
+    if (!isOwnerUnlocked) return;
+    if (!order.paymentSessionId) {
+      triggerToast('⚠️ Đơn này chưa có phiên thanh toán QR liên kết.');
+      return;
+    }
+    const orderKey = order.id || order.ticketId;
+    setConfirmingOrderId(orderKey);
+    try {
+      const targetSampleIds =
+        Array.isArray(order.sampleIds) && order.sampleIds.length > 0
+          ? order.sampleIds
+          : resolveOrderSelectedSkills(order.codes, samples)
+              .map((r) => r.sample?.id || '')
+              .filter((id) => id.length > 0);
+
+      const deliveredItems: DeliveredCodeItem[] = [];
+      for (const sid of targetSampleIds) {
+        const sampleMeta = samples.find((s) => s.id === sid);
+        const vaultSnap = await getDoc(doc(db, 'sampleVault', sid)).catch(
+          () => null
+        );
+        const v = vaultSnap?.exists() ? vaultSnap.data() : null;
+        deliveredItems.push({
+          sampleId: sid,
+          code: sampleMeta?.code || '#S01',
+          title: sampleMeta?.title || 'Mẫu Code',
+          qrUrls: Array.isArray(v?.qrUrls)
+            ? v.qrUrls.filter((u): u is string => typeof u === 'string')
+            : [],
+          drvUrl: typeof v?.drvUrl === 'string' ? v.drvUrl : '',
+          deliveryNote:
+            typeof v?.deliveryNote === 'string' ? v.deliveryNote : '',
+        });
+      }
+
+      const safeDelivered = sanitizeDeliveredItems(deliveredItems);
+      await updateDoc(doc(db, 'paymentSessions', order.paymentSessionId), {
+        status: 'paid',
+        paidAmountVnd: Math.max(1000, Math.round(Number(order.amountVnd) || 1000)),
+        sepayTxId: 'ADMIN_MANUAL',
+        deliveredItems: safeDelivered,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (order.id) {
+        await updateDoc(doc(db, 'orders', order.id), {
+          status: 'completed',
+        });
+      }
+
+      triggerToast(
+        `✅ Đã xác nhận thanh toán & mở khoá ${safeDelivered.length} code cho đơn ${order.ticketId}!`
+      );
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `paymentSessions/${order.paymentSessionId}`
+      );
+    } finally {
+      setConfirmingOrderId(null);
+    }
   };
 
   const handleDeleteOrder = async (order: OrderTicket) => {
@@ -3053,18 +3506,29 @@ export default function App() {
                       ? `Code Mới Ra Lò (${filteredSamples.length})`
                       : `Tàng Ảnh Trưng Bày (${filteredSamples.length})`}
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMintedTicket(null);
-                      setTalismanSent(false);
-                      setSkillError('');
-                      setActiveModal('skillShop');
-                    }}
-                    className="text-[11px] font-semibold text-[#fde68a] underline cursor-pointer"
-                  >
-                    🦋 Giỏ Skill ({selectedSkillIds.length})
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {savedPaymentReceipts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleOpenSavedReceipts}
+                        className="text-[11px] font-semibold text-emerald-300 underline cursor-pointer"
+                      >
+                        🎁 Code đã mua ({savedPaymentReceipts.length})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMintedTicket(null);
+                        setTalismanSent(false);
+                        setSkillError('');
+                        setActiveModal('skillShop');
+                      }}
+                      className="text-[11px] font-semibold text-[#fde68a] underline cursor-pointer"
+                    >
+                      🦋 Giỏ Skill ({selectedSkillIds.length})
+                    </button>
+                  </div>
                 </div>
 
                 {filteredSamples.length === 0 ? (
@@ -3364,12 +3828,20 @@ export default function App() {
             talismanSent={talismanSent}
             onSendFlyingTalisman={handleSendFlyingTalisman}
             onDownloadTicketPng={handleDownloadTicketPng}
+            onStartAutoPaymentCheckout={() => {
+              void handleStartAutoPaymentCheckout();
+            }}
+            startingPayment={startingPayment}
+            savedReceiptsCount={savedPaymentReceipts.length}
+            onOpenSavedReceipts={handleOpenSavedReceipts}
             selectedSkillIds={selectedSkillIds}
             selectedSkillObjects={selectedSkillObjects}
             onToggleUniqueSkill={handleToggleUniqueSkill}
             skillShopFilter={skillShopFilter}
             setSkillShopFilter={setSkillShopFilter}
             skillShopEstimateText={skillShopEstimateText}
+            skillShopExactVnd={skillShopExactVnd}
+            skillShopMissingPriceCodes={skillShopMissingPriceCodes}
             skillClientName={skillClientName}
             setSkillClientName={setSkillClientName}
             skillClientContact={skillClientContact}
@@ -3392,6 +3864,18 @@ export default function App() {
             vipInputPin={vipInputPin}
             setVipInputPin={setVipInputPin}
             onUnlockVipSubmit={handleUnlockVipSubmit}
+          />
+
+          <PaymentCheckoutModal
+            open={activeModal === 'paymentCheckout'}
+            onClose={() => setActiveModal(null)}
+            theme={theme}
+            settings={settings}
+            session={activePaymentSession}
+            loadingSession={loadingPaymentSession}
+            savedReceipts={savedPaymentReceipts}
+            onSelectSavedReceipt={(sid) => setActivePaymentSessionId(sid)}
+            onNotify={triggerToast}
           />
 
           <AdminModals
@@ -3429,6 +3913,14 @@ export default function App() {
             setFormVideoUrl={handleChangeFormVideoUrl}
             formQrUrlsText={formQrUrlsText}
             setFormQrUrlsText={setFormQrUrlsText}
+            formVaultQrUrlsText={formVaultQrUrlsText}
+            setFormVaultQrUrlsText={setFormVaultQrUrlsText}
+            formVaultDrvUrl={formVaultDrvUrl}
+            setFormVaultDrvUrl={setFormVaultDrvUrl}
+            formVaultNote={formVaultNote}
+            setFormVaultNote={setFormVaultNote}
+            pendingVaultQrCount={pendingVaultQrFiles.length}
+            onPickVaultQrFiles={setPendingVaultQrFiles}
             pendingVideoPreview={pendingVideoPreview}
             detectedDuration={detectedDuration}
             savingSample={savingSample}
@@ -3477,6 +3969,10 @@ export default function App() {
             onDeleteOrder={(ord) => {
               void handleDeleteOrder(ord);
             }}
+            onConfirmOrderPayment={(ord) => {
+              void handleConfirmOrderPayment(ord);
+            }}
+            confirmingOrderId={confirmingOrderId}
             cloudinaryConfigured={cloudinaryConfigured}
             localUnsyncedCount={localUnsyncedSamples.length}
             hasUnsyncedPollVideos={hasUnsyncedPollVideos}

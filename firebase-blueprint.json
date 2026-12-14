@@ -2,7 +2,7 @@
   "entities": {
     "PavilionPublicSettings": {
       "title": "PavilionPublicSettings",
-      "description": "Public pavilion branding, notices, pricing guide, social links, and music preferences.",
+      "description": "Public pavilion branding, notices, pricing guide, social links, music preferences, and public VietQR receiving bank info (never private API keys).",
       "type": "object",
       "properties": {
         "splashTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -19,6 +19,10 @@
         "tradeNotice": { "type": "string", "maxLength": 3000 },
         "priceReference": { "type": "string", "maxLength": 3000 },
         "hideDefaultTracks": { "type": "boolean" },
+        "bankCode": { "type": "string", "maxLength": 16 },
+        "bankAccountNo": { "type": "string", "maxLength": 32 },
+        "bankAccountName": { "type": "string", "maxLength": 80 },
+        "defaultSkillPriceK": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -44,7 +48,7 @@
     },
     "SampleItem": {
       "title": "SampleItem",
-      "description": "Showcase or gacha code sample video metadata stored in Firestore (external media URLs only, never base64).",
+      "description": "Showcase or gacha code sample video metadata stored in Firestore (external media URLs only, never base64; paid delivery secrets live exclusively in /sampleVault).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -56,16 +60,17 @@
         "software": { "type": "string", "maxLength": 100 },
         "desc": { "type": "string", "maxLength": 1000 },
         "likes": { "type": "integer" },
-        "price": { "type": "integer", "description": "Optional per-skill price in thousands of VND (k); 0 or omitted uses default 5-7k range" },
+        "price": { "type": "integer", "description": "Optional per-skill price in thousands of VND (k); 0 or omitted uses defaultSkillPriceK" },
         "isNew": { "type": "boolean" },
         "isDemo": { "type": "boolean" },
         "isPublic": { "type": "boolean" },
         "scene": { "type": "string", "enum": ["lanterns", "moonlake", "redthread", "lotus", "crimson"] },
         "codeType": { "type": "string", "enum": ["none", "skill_qr", "idea_qr", "long_drv", "vip_locked"] },
         "locked": { "type": "boolean" },
+        "hasAutoDelivery": { "type": "boolean" },
         "videoUrl": { "type": "string", "maxLength": 1500 },
         "thumbUrl": { "type": "string", "maxLength": 1500 },
-        "qrUrls": { "type": "array", "description": "Up to 10 external QR image URLs" },
+        "qrUrls": { "type": "array", "description": "Up to 10 external QR image URLs (for Gieo Que free draws only)" },
         "drvUrl": { "type": "string", "maxLength": 1500 },
         "vipPin": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -85,6 +90,54 @@
         "scene",
         "codeType",
         "locked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SampleVaultSecret": {
+      "title": "SampleVaultSecret",
+      "description": "Admin-only vault storing paid delivery assets (secret QR image URLs, Drive link, and delivery note) unlocked strictly after verified payment.",
+      "type": "object",
+      "properties": {
+        "sampleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "qrUrls": { "type": "array", "description": "Up to 10 external secret QR image URLs" },
+        "drvUrl": { "type": "string", "maxLength": 1500 },
+        "deliveryNote": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sampleId", "qrUrls", "drvUrl", "deliveryNote", "updatedAt"]
+    },
+    "PaymentSession": {
+      "title": "PaymentSession",
+      "description": "PII-free capability-scoped payment session for VietQR + SePay automated code delivery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 32, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketId": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "paymentCode": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^VDC[A-Z0-9]{5,12}$" },
+        "amountVnd": { "type": "integer" },
+        "paidAmountVnd": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "paid", "expired"] },
+        "sampleIds": { "type": "array", "description": "Up to 30 sample document IDs" },
+        "itemLabels": { "type": "array", "description": "Up to 30 display labels" },
+        "sepayTxId": { "type": "string", "maxLength": 80 },
+        "deliveredItems": { "type": "array", "description": "Unlocked secret items written only by Admin or trusted webhook worker" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "ticketId",
+        "paymentCode",
+        "amountVnd",
+        "paidAmountVnd",
+        "status",
+        "sampleIds",
+        "itemLabels",
+        "sepayTxId",
+        "deliveredItems",
         "createdAt",
         "updatedAt"
       ]
@@ -160,6 +213,10 @@
         "idea": { "type": "string", "minLength": 1, "maxLength": 1200 },
         "priceDisplay": { "type": "string", "minLength": 1, "maxLength": 60 },
         "status": { "type": "string", "enum": ["pending", "completed", "cancelled"] },
+        "paymentSessionId": { "type": "string", "maxLength": 128 },
+        "paymentCode": { "type": "string", "maxLength": 20 },
+        "amountVnd": { "type": "integer" },
+        "sampleIds": { "type": "array", "description": "Up to 30 selected sample IDs for vault fulfillment" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -216,6 +273,14 @@
     "/samples/{sampleId}": {
       "schema": { "$ref": "#/entities/SampleItem" },
       "description": "Showcase and gacha sample items; publicly readable, admin-managed, with strict +/-1 like updates."
+    },
+    "/sampleVault/{sampleId}": {
+      "schema": { "$ref": "#/entities/SampleVaultSecret" },
+      "description": "Admin-only secret code vault storing paid QR image URLs, Drive links, and delivery notes."
+    },
+    "/paymentSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PaymentSession" },
+      "description": "Capability-scoped PII-free VietQR payment sessions; customers create pending sessions and subscribe by 128-bit ID; only Admin or trusted SePay worker marks paid and attaches deliveredItems."
     },
     "/polls/{pollId}": {
       "schema": { "$ref": "#/entities/SkillPoll" },

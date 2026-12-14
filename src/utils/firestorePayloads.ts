@@ -1,16 +1,26 @@
 import type {
   AspectRatioOption,
   CustomTrackRecord,
+  DeliveredCodeItem,
   GuestNote,
   OrderTicket,
   PavilionSettings,
   SampleCodeType,
   SampleItem,
   SampleScene,
+  SampleVaultSecret,
   SkillPoll,
 } from '../types';
+import {
+  MAX_PAYMENT_VND,
+  MIN_PAYMENT_VND,
+  sanitizeBankAccountName,
+  sanitizeBankAccountNo,
+  sanitizeBankCode,
+} from './payment';
 
 export const FIRESTORE_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+export const PAYMENT_CODE_REGEX = /^VDC[A-Z0-9]{5,12}$/;
 export const OWNER_EMAIL = 'zanavalueteam@gmail.com';
 
 const VALID_SCENES: readonly SampleScene[] = [
@@ -141,6 +151,7 @@ export function buildSampleFirestoreFields(sample: SampleItem) {
     scene: sanitizeScene(sample.scene),
     codeType,
     locked: codeType === 'vip_locked',
+    hasAutoDelivery: Boolean(sample.hasAutoDelivery),
     videoUrl: sanitizeExternalUrl(sample.videoUrl, 1500),
     thumbUrl: sanitizeExternalUrl(sample.thumbUrl, 1500),
     qrUrls: codeType === 'skill_qr' || codeType === 'idea_qr' ? qrUrls : [],
@@ -148,6 +159,89 @@ export function buildSampleFirestoreFields(sample: SampleItem) {
     vipPin:
       codeType === 'vip_locked' ? truncateString(sample.vipPin || '', 64) : '',
   };
+}
+
+export function buildSampleVaultFirestoreFields(secret: SampleVaultSecret) {
+  const safeSampleId = sanitizeFirestoreId(secret.sampleId, 'sample');
+  const qrUrls = Array.isArray(secret.qrUrls)
+    ? secret.qrUrls
+        .map((u) => sanitizeExternalUrl(u, 1500))
+        .filter((u) => u.length > 0)
+        .slice(0, 10)
+    : [];
+  return {
+    sampleId: safeSampleId,
+    qrUrls,
+    drvUrl: sanitizeExternalUrl(secret.drvUrl, 1500),
+    deliveryNote: truncateString(secret.deliveryNote || '', 1000),
+  };
+}
+
+export function buildPaymentSessionCreateFields(params: {
+  sessionId: string;
+  orderId: string;
+  ticketId: string;
+  paymentCode: string;
+  amountVnd: number;
+  sampleIds: string[];
+  itemLabels: string[];
+}) {
+  const safeSessionId = sanitizeFirestoreId(params.sessionId, 'pay');
+  const safeOrderId = sanitizeFirestoreId(params.orderId, 'ord');
+  const cleanCode = String(params.paymentCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 20);
+  const safeAmount = Math.max(
+    MIN_PAYMENT_VND,
+    Math.min(MAX_PAYMENT_VND, Math.round(Number(params.amountVnd) || 0))
+  );
+  const safeSampleIds = Array.isArray(params.sampleIds)
+    ? params.sampleIds
+        .map((id) => String(id || '').trim())
+        .filter((id) => isValidFirestoreId(id))
+        .slice(0, 30)
+    : [];
+  const safeLabels = Array.isArray(params.itemLabels)
+    ? params.itemLabels
+        .map((lbl) => truncateString(lbl, 200))
+        .filter((lbl) => lbl.length > 0)
+        .slice(0, 30)
+    : [];
+
+  return {
+    id: safeSessionId,
+    orderId: safeOrderId,
+    ticketId: truncateString(params.ticketId || '#SK-0000', 32) || '#SK-0000',
+    paymentCode: PAYMENT_CODE_REGEX.test(cleanCode) ? cleanCode : 'VDC00000',
+    amountVnd: safeAmount,
+    paidAmountVnd: 0,
+    status: 'pending' as const,
+    sampleIds: safeSampleIds,
+    itemLabels: safeLabels,
+    sepayTxId: '',
+    deliveredItems: [] as DeliveredCodeItem[],
+  };
+}
+
+export function sanitizeDeliveredItems(
+  items: ReadonlyArray<DeliveredCodeItem>
+): DeliveredCodeItem[] {
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, 30).map((it) => ({
+    sampleId: sanitizeFirestoreId(it.sampleId, 'sample'),
+    code: truncateString(it.code || '#S01', 32) || '#S01',
+    title: truncateString(it.title || 'Mẫu Code', 160) || 'Mẫu Code',
+    qrUrls: Array.isArray(it.qrUrls)
+      ? it.qrUrls
+          .map((u: string) => sanitizeExternalUrl(u, 1500))
+          .filter((u: string) => u.length > 0)
+          .slice(0, 10)
+      : [],
+    drvUrl: sanitizeExternalUrl(it.drvUrl, 1500),
+    deliveryNote: truncateString(it.deliveryNote || '', 1000),
+  }));
 }
 
 export function buildPavilionSettingsFields(
@@ -173,6 +267,9 @@ export function buildPavilionSettingsFields(
     tradeNotice: truncateString(settings.tradeNotice || '', 3000),
     priceReference: truncateString(settings.priceReference || '', 3000),
     hideDefaultTracks: Boolean(hideDefaultTracks),
+    bankCode: sanitizeBankCode(settings.bankCode),
+    bankAccountNo: sanitizeBankAccountNo(settings.bankAccountNo),
+    bankAccountName: sanitizeBankAccountName(settings.bankAccountName),
   };
 }
 
@@ -245,6 +342,24 @@ export function buildOrderFirestoreFields(order: OrderTicket, docId: string) {
         .slice(0, 30)
     : [];
   const safeQty = Math.max(1, Math.min(50, Math.floor(Number(order.qty) || 1)));
+  const safeSampleIds = Array.isArray(order.sampleIds)
+    ? order.sampleIds
+        .map((id) => String(id || '').trim())
+        .filter((id) => isValidFirestoreId(id))
+        .slice(0, 30)
+    : [];
+  const safePaymentSessionId =
+    order.paymentSessionId && isValidFirestoreId(order.paymentSessionId)
+      ? order.paymentSessionId.slice(0, 128)
+      : '';
+  const rawPayCode = String(order.paymentCode || '')
+    .trim()
+    .toUpperCase();
+  const safePaymentCode = PAYMENT_CODE_REGEX.test(rawPayCode) ? rawPayCode : '';
+  const safeAmountVnd = Math.max(
+    0,
+    Math.min(MAX_PAYMENT_VND, Math.round(Number(order.amountVnd) || 0))
+  );
 
   return {
     id: safeId,
@@ -261,6 +376,10 @@ export function buildOrderFirestoreFields(order: OrderTicket, docId: string) {
     idea: truncateString(order.idea || 'Đơn thĩnh mẫu', 1200) || 'Đơn thĩnh mẫu',
     priceDisplay: truncateString(order.priceDisplay || '0k', 60) || '0k',
     status: 'pending' as const,
+    paymentSessionId: safePaymentSessionId,
+    paymentCode: safePaymentCode,
+    amountVnd: safeAmountVnd,
+    sampleIds: safeSampleIds,
   };
 }
 

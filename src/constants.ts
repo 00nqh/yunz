@@ -97,6 +97,9 @@ export const DEFAULT_SETTINGS: PavilionSettings = {
     '# Quy tắc giao dịch\n| Thanh toán chuyển khoản đủ 100% sau khi chốt đơn (Không nhận cọc, không dùng Zalopay).\n| Tài khoản dưới 500~800 follow vui lòng tích thêm phụ phí Privacy chống leak.\n| Thời gian trả đơn trung bình 1~2 ngày (nhạc khó tối đa 4 ngày).',
   priceReference:
     '# Edit theo yêu cầu: ~35k\n| Dựng theo nhạc & phong cách riêng (Múa skill, Múa text, Múa ảnh, Chỉ text).\n# Mua lẻ Skill trưng bày: 5–7k / mẫu\n| Chọn trực tiếp tại Tàng Ảnh (mỗi mẫu tối đa 1).\n# ID Nhạc dài / Project riêng: 45–75k\n| Tuỳ độ phức tạp của beat và hiệu ứng.',
+  bankCode: '',
+  bankAccountNo: '',
+  bankAccountName: '',
 };
 
 export const DEFAULT_POLL: SkillPoll = {

@@ -55,7 +55,7 @@ test('Dirty Dozen #4 & #5: sample likes and poll votes use strict affectedKeys()
   );
 });
 
-test('Dirty Dozen #6, #7, #8, #9: PII orders & private webhook settings are strictly Admin-only for reads', () => {
+test('Dirty Dozen #6, #7, #8, #9: PII orders & private settings & sampleVault are strictly Admin-only for reads', () => {
   assert.match(
     rulesText,
     /match \/orders\/\{orderId\}[\s\S]*?allow get: if isValidId\(orderId\) && isAdmin\(\);[\s\S]*?allow list: if isAdmin\(\);/
@@ -67,6 +67,29 @@ test('Dirty Dozen #6, #7, #8, #9: PII orders & private webhook settings are stri
   assert.match(
     rulesText,
     /match \/settings\/private[\s\S]*?allow get: if isAdmin\(\);/
+  );
+  assert.match(
+    rulesText,
+    /match \/sampleVault\/\{sampleId\}[\s\S]*?allow get: if isValidId\(sampleId\) && isAdmin\(\);[\s\S]*?allow list: if isAdmin\(\);/
+  );
+});
+
+test('Payment sessions enforce capability-scoped get, Admin-only list/update, and anti-forgery create', () => {
+  assert.match(
+    rulesText,
+    /match \/paymentSessions\/\{sessionId\}[\s\S]*?allow list: if isAdmin\(\);/
+  );
+  assert.match(
+    rulesText,
+    /match \/paymentSessions\/\{sessionId\}[\s\S]*?sessionId\.size\(\) >= 32/
+  );
+  assert.match(
+    rulesText,
+    /match \/paymentSessions\/\{sessionId\}[\s\S]*?incoming\(\)\.status == 'pending'[\s\S]*?incoming\(\)\.paidAmountVnd == 0[\s\S]*?incoming\(\)\.deliveredItems\.size\(\) == 0/
+  );
+  assert.match(
+    rulesText,
+    /match \/paymentSessions\/\{sessionId\}[\s\S]*?allow update:[\s\S]*?isAdmin\(\);/
   );
 });
 

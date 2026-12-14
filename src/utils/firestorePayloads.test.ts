@@ -5,12 +5,15 @@ import {
   buildGuestNoteFirestoreFields,
   buildOrderFirestoreFields,
   buildPavilionSettingsFields,
+  buildPaymentSessionCreateFields,
   buildPollFirestoreFields,
   buildPrivateSettingsFields,
   buildSampleFirestoreFields,
+  buildSampleVaultFirestoreFields,
   isOwnerAdminUser,
   isValidFirestoreId,
   parseQrUrlsInput,
+  sanitizeDeliveredItems,
   sanitizeExternalUrl,
 } from './firestorePayloads';
 import { DEFAULT_POLL, DEFAULT_SETTINGS } from '../constants';
@@ -69,6 +72,7 @@ test('buildSampleFirestoreFields enforces blueprint caps and drops base64 URLs',
     scene: 'lanterns',
     codeType: 'skill_qr',
     locked: false,
+    hasAutoDelivery: true,
     videoUrl: 'data:video/mp4;base64,AAAA',
     qrUrls: [
       'https://cdn.example.com/qr1.png',
@@ -85,8 +89,57 @@ test('buildSampleFirestoreFields enforces blueprint caps and drops base64 URLs',
   assert.equal(built.likes, 0);
   assert.equal(built.price, 18);
   assert.equal(built.isPublic, true);
+  assert.equal(built.hasAutoDelivery, true);
   assert.equal(built.videoUrl, '');
   assert.deepEqual(built.qrUrls, ['https://cdn.example.com/qr1.png']);
+});
+
+test('buildSampleVaultFirestoreFields strips unsafe URLs and caps note length', () => {
+  const built = buildSampleVaultFirestoreFields({
+    sampleId: 'sample_77',
+    qrUrls: [
+      'https://res.cloudinary.com/demo/image/upload/qr1.png',
+      'data:image/png;base64,AAAA',
+    ],
+    drvUrl: 'https://drive.google.com/file/d/abc123/view',
+    deliveryNote: 'N'.repeat(1500),
+  });
+  assert.equal(built.sampleId, 'sample_77');
+  assert.deepEqual(built.qrUrls, [
+    'https://res.cloudinary.com/demo/image/upload/qr1.png',
+  ]);
+  assert.equal(built.drvUrl, 'https://drive.google.com/file/d/abc123/view');
+  assert.equal(built.deliveryNote.length, 1000);
+});
+
+test('buildPaymentSessionCreateFields forces clean pending status and empty deliveredItems', () => {
+  const built = buildPaymentSessionCreateFields({
+    sessionId: 'pay_0123456789abcdef0123456789abcdef',
+    orderId: 'ord_999',
+    ticketId: '#SK-1234',
+    paymentCode: 'vdc7k9m2xa',
+    amountVnd: 25000,
+    sampleIds: ['sample_1', '../evil', 'sample_2'],
+    itemLabels: ['#S01 Skill 1', '#S02 Skill 2'],
+  });
+  assert.equal(built.status, 'pending');
+  assert.equal(built.paidAmountVnd, 0);
+  assert.equal(built.sepayTxId, '');
+  assert.equal(built.deliveredItems.length, 0);
+  assert.equal(built.paymentCode, 'VDC7K9M2XA');
+  assert.deepEqual(built.sampleIds, ['sample_1', 'sample_2']);
+
+  const delivered = sanitizeDeliveredItems([
+    {
+      sampleId: 'sample_1',
+      code: '#S01',
+      title: 'Test',
+      qrUrls: ['https://cdn.example.com/q.png', 'javascript:alert(1)'],
+      drvUrl: 'https://drive.google.com/a',
+      deliveryNote: 'Enjoy!',
+    },
+  ]);
+  assert.deepEqual(delivered[0].qrUrls, ['https://cdn.example.com/q.png']);
 });
 
 test('parseQrUrlsInput filters invalid lines and caps at 10 URLs', () => {
@@ -116,6 +169,10 @@ test('buildOrderFirestoreFields forces pending status and clamps qty & codes', (
       idea: 'Edit mượt 60fps',
       priceDisplay: '35k',
       status: 'completed',
+      paymentSessionId: 'pay_0123456789abcdef0123456789abcdef',
+      paymentCode: 'VDC7K9M2XA',
+      amountVnd: 35000,
+      sampleIds: ['sample_1', '../bad'],
     },
     'ord_123'
   );
@@ -123,15 +180,26 @@ test('buildOrderFirestoreFields forces pending status and clamps qty & codes', (
   assert.equal(payload.status, 'pending');
   assert.equal(payload.qty, 50);
   assert.equal(payload.codes.length, 30);
+  assert.equal(payload.paymentCode, 'VDC7K9M2XA');
+  assert.equal(payload.amountVnd, 35000);
+  assert.deepEqual(payload.sampleIds, ['sample_1']);
 });
 
 test('settings, poll, guestNote, and customTrack builders strip unsafe URLs', () => {
   const pubSettings = buildPavilionSettingsFields(
-    { ...DEFAULT_SETTINGS, customMp3Url: 'data:audio/mp3;base64,abc' },
+    {
+      ...DEFAULT_SETTINGS,
+      customMp3Url: 'data:audio/mp3;base64,abc',
+      bankCode: 'mb',
+      bankAccountNo: '0123 456 789',
+      bankAccountName: 'NGUYEN VAN A',
+    },
     true
   );
   assert.equal(pubSettings.customMp3Url, '');
   assert.equal(pubSettings.hideDefaultTracks, true);
+  assert.equal(pubSettings.bankCode, 'MB');
+  assert.equal(pubSettings.bankAccountNo, '0123456789');
 
   const privSettings = buildPrivateSettingsFields('https://discord.com/api/webhooks/123/abc');
   assert.equal(privSettings.discordWebhook, 'https://discord.com/api/webhooks/123/abc');
