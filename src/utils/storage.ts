@@ -344,7 +344,9 @@ export function downloadOrderTicketPng(
       ? mintedTicket.codes.join(', ').slice(0, 34)
       : 'Không có'
   );
-  drawRow('Privacy (<800 fl):', mintedTicket.needPrivacy ? 'Có đăng ký' : 'Không');
+  if (mintedTicket.needPrivacy) {
+    drawRow('Phí Privacy (+10k):', 'Đã cộng +10.000đ');
+  }
 
   y += 12;
   ctx.fillStyle = '#e6be70';

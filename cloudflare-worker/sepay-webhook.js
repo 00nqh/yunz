@@ -20,6 +20,7 @@
 const TOKEN_AUDIENCE = 'https://oauth2.googleapis.com/token';
 const FIRESTORE_SCOPE = 'https://www.googleapis.com/auth/datastore';
 const MIN_PAYMENT_VND = 1000;
+const PRIVACY_FEE_VND = 10000;
 
 let cachedAccessToken = '';
 let cachedAccessTokenExp = 0;
@@ -358,6 +359,9 @@ export default {
           }
           authoritativeVnd += priceK * 1000;
         }
+      }
+      if (loadedSamples.length > 0) {
+        authoritativeVnd += PRIVACY_FEE_VND;
       }
 
       const expectedAmountVnd = Math.max(

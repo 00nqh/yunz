@@ -28,6 +28,8 @@ export const VIETNAM_BANKS: readonly VietnamBankOption[] = [
 ];
 
 export const PAYMENT_CODE_PREFIX = 'VDC';
+export const PRIVACY_FEE_K = 10;
+export const PRIVACY_FEE_VND = PRIVACY_FEE_K * 1000;
 export const MIN_PAYMENT_VND = 1000;
 export const MAX_PAYMENT_VND = 50000000;
 
@@ -134,12 +136,14 @@ export function getUnpricedSamples<T extends Pick<SampleItem, 'price'>>(
 }
 
 /**
- * Computes exact VND total strictly from the explicit price entered on each selected skill.
+ * Computes exact VND total strictly from the explicit price entered on each selected skill,
+ * plus +10,000 VND (`PRIVACY_FEE_VND`) when `includePrivacyFee` is checked.
  * Returns 0 if no skills are selected OR if any selected skill has no explicit price (> 0),
  * because skills do NOT share a flat default price.
  */
 export function calculateExactCheckoutAmountVnd(
-  selectedSamples: ReadonlyArray<Pick<SampleItem, 'price'>>
+  selectedSamples: ReadonlyArray<Pick<SampleItem, 'price'>>,
+  includePrivacyFee = false
 ): number {
   if (!Array.isArray(selectedSamples) || selectedSamples.length === 0) {
     return 0;
@@ -152,7 +156,8 @@ export function calculateExactCheckoutAmountVnd(
     }
     totalK += p;
   }
-  const vnd = totalK * 1000;
+  const privacyVnd = includePrivacyFee ? PRIVACY_FEE_VND : 0;
+  const vnd = totalK * 1000 + privacyVnd;
   return Math.min(MAX_PAYMENT_VND, Math.max(0, vnd));
 }
 
@@ -228,6 +233,7 @@ export interface SepayWebhookEvaluationInput {
   sessionStatus: 'pending' | 'paid' | 'expired';
   sessionAmountVnd: number;
   authoritativeSamplePricesK: number[];
+  includePrivacyFee?: boolean;
 }
 
 export interface SepayWebhookEvaluationResult {
@@ -278,7 +284,8 @@ export function evaluateSepayWebhookMatch(
       };
     }
     authoritativeTotalVnd = calculateExactCheckoutAmountVnd(
-      input.authoritativeSamplePricesK.map((price) => ({ price }))
+      input.authoritativeSamplePricesK.map((price) => ({ price })),
+      input.includePrivacyFee ?? true
     );
   }
 

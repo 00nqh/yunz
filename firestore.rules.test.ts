@@ -62,7 +62,7 @@ test('Dirty Dozen #6, #7, #8, #9: PII orders & private settings & sampleVault ar
   );
   assert.match(
     rulesText,
-    /match \/orders\/\{orderId\}[\s\S]*?incoming\(\)\.status == 'pending'/
+    /match \/orders\/\{orderId\}[\s\S]*?'Edit theo yêu cầu', 'Nhập code'\][\s\S]*?incoming\(\)\.needPrivacy == false[\s\S]*?incoming\(\)\.needPrivacy == true[\s\S]*?incoming\(\)\.status == 'pending'/
   );
   assert.match(
     rulesText,
@@ -85,7 +85,7 @@ test('Payment sessions enforce capability-scoped get, Admin-only list/update, an
   );
   assert.match(
     rulesText,
-    /match \/paymentSessions\/\{sessionId\}[\s\S]*?incoming\(\)\.status == 'pending'[\s\S]*?incoming\(\)\.paidAmountVnd == 0[\s\S]*?incoming\(\)\.deliveredItems\.size\(\) == 0/
+    /match \/paymentSessions\/\{sessionId\}[\s\S]*?incoming\(\)\.amountVnd >= 11000[\s\S]*?incoming\(\)\.status == 'pending'[\s\S]*?incoming\(\)\.paidAmountVnd == 0[\s\S]*?incoming\(\)\.deliveredItems\.size\(\) == 0/
   );
   assert.match(
     rulesText,

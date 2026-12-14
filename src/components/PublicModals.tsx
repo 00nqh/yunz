@@ -10,6 +10,7 @@ import {
 } from '../constants';
 import {
   DAILY_FORTUNE_LIMIT,
+  doesOrderServiceHavePrivacy,
   formatOrderSkillLabel,
   isShowcaseSample,
   matchesSampleCategory,
@@ -618,6 +619,11 @@ export function PublicModals({
                   <p className="text-slate-200 bg-black/35 p-2.5 rounded-xl">
                     {mintedTicket.idea}
                   </p>
+                  {mintedTicket.needPrivacy && (
+                    <p className="text-amber-200 text-[11px] font-semibold">
+                      🔒 Đã cộng +10.000đ Phí Privacy chống leak (bắt buộc)
+                    </p>
+                  )}
                   <p className="text-base font-bold text-[#fde68a] pt-1">
                     {mintedTicket.amountVnd && mintedTicket.amountVnd >= 1000
                       ? `Số tiền: ${formatVnd(mintedTicket.amountVnd)}`
@@ -691,6 +697,9 @@ export function PublicModals({
                         type="button"
                         onClick={() => {
                           setOrderService(srv.id);
+                          if (!doesOrderServiceHavePrivacy(srv.id)) {
+                            setOrderNeedPrivacy(false);
+                          }
                           if (
                             srv.id === 'edit_req' &&
                             !ORDER_STYLES.includes(orderStyle)
@@ -947,20 +956,40 @@ export function PublicModals({
 
                 {/* KHỐI DƯỚI CÙNG */}
                 <div className="rounded-3xl p-3.5 bg-[#170c16]/95 border border-[#e6be70]/25 space-y-3">
-                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={orderNeedPrivacy}
-                      onChange={(e) => setOrderNeedPrivacy(e.target.checked)}
-                      className="w-4 h-4 rounded accent-[#e6be70]"
-                    />
-                    <span className="text-xs text-slate-200 leading-snug">
-                      Tài khoản &lt; 500~800 fl{' '}
-                      <strong className="text-[#f3cf8a]">
-                        (+Phí Privacy chống leak)
-                      </strong>
-                    </span>
-                  </label>
+                  {doesOrderServiceHavePrivacy(orderService) && (
+                    <label
+                      className={`flex items-center justify-between gap-2.5 p-2.5 rounded-2xl border cursor-pointer select-none transition ${
+                        orderNeedPrivacy
+                          ? 'bg-amber-950/35 border-[#e6be70]/70'
+                          : 'bg-black/35 border-amber-400/35'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={orderNeedPrivacy}
+                          onChange={(e) => setOrderNeedPrivacy(e.target.checked)}
+                          className="w-4 h-4 rounded accent-[#e6be70]"
+                        />
+                        <span className="text-xs text-slate-200 leading-snug">
+                          Tài khoản &lt; 500~800 fl{' '}
+                          <strong className="text-[#f3cf8a]">
+                            (+Phí Privacy chống leak +10k)
+                          </strong>{' '}
+                          <span className="text-rose-400 font-bold">*</span>
+                        </span>
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          orderNeedPrivacy
+                            ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-400/40'
+                            : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+                        }`}
+                      >
+                        {orderNeedPrivacy ? '✓ +10k' : 'Bắt buộc'}
+                      </span>
+                    </label>
+                  )}
 
                   <button
                     type="button"
@@ -1088,6 +1117,11 @@ export function PublicModals({
                       ))}
                     </ul>
                   </div>
+                  {mintedTicket.needPrivacy && (
+                    <p className="text-amber-200 text-[11px] font-semibold">
+                      🔒 Đã cộng +10.000đ Phí Privacy chống leak (bắt buộc)
+                    </p>
+                  )}
                   <p className="text-base font-bold text-[#fde68a]">
                     {mintedTicket.amountVnd && mintedTicket.amountVnd >= 1000
                       ? `Tổng thanh toán: ${formatVnd(mintedTicket.amountVnd)}`
@@ -1243,7 +1277,7 @@ export function PublicModals({
                     <strong className="text-[#fde68a]">
                       {selectedSkillObjects.length}
                     </strong>{' '}
-                    (mỗi mẫu x1)
+                    (mỗi mẫu x1{skillNeedPrivacy ? ' • gồm +10k Privacy' : ''})
                   </span>
                   <span className="font-bold text-[#fde68a] text-right">
                     {skillShopExactVnd >= 1000
@@ -1279,15 +1313,36 @@ export function PublicModals({
                   />
                 </div>
 
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={skillNeedPrivacy}
-                    onChange={(e) => setSkillNeedPrivacy(e.target.checked)}
-                    className="w-4 h-4 rounded accent-[#e6be70]"
-                  />
-                  <span className="text-[11px] text-slate-200">
-                    Tài khoản &lt; 500~800 fl (+Phí Privacy chống leak)
+                <label
+                  className={`flex items-center justify-between gap-2 p-2.5 rounded-2xl border cursor-pointer select-none transition ${
+                    skillNeedPrivacy
+                      ? 'bg-amber-950/35 border-[#e6be70]/70'
+                      : 'bg-black/35 border-amber-400/35'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={skillNeedPrivacy}
+                      onChange={(e) => setSkillNeedPrivacy(e.target.checked)}
+                      className="w-4 h-4 rounded accent-[#e6be70]"
+                    />
+                    <span className="text-[11px] text-slate-200 leading-snug">
+                      Tài khoản &lt; 500~800 fl{' '}
+                      <strong className="text-[#fde68a]">
+                        (+Phí Privacy chống leak +10k)
+                      </strong>{' '}
+                      <span className="text-rose-400 font-bold">*</span>
+                    </span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                      skillNeedPrivacy
+                        ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-400/40'
+                        : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+                    }`}
+                  >
+                    {skillNeedPrivacy ? '✓ +10k' : 'Bắt buộc'}
                   </span>
                 </label>
 

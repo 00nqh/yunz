@@ -391,6 +391,7 @@ service cloud.firestore {
       allow create: if isValidId(sessionId)
         && sessionId.size() >= 32
         && isValidPaymentSession(incoming(), sessionId)
+        && incoming().amountVnd >= 11000
         && incoming().status == 'pending'
         && incoming().paidAmountVnd == 0
         && incoming().sepayTxId == ''
@@ -453,6 +454,10 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(orderId)
         && isValidOrder(incoming(), orderId)
+        && (
+          (incoming().serviceName in ['Edit theo yêu cầu', 'Nhập code'] && incoming().needPrivacy == false) ||
+          (!(incoming().serviceName in ['Edit theo yêu cầu', 'Nhập code']) && incoming().needPrivacy == true)
+        )
         && incoming().status == 'pending'
         && incoming().createdAt == request.time;
       allow update: if isValidId(orderId)

@@ -1432,7 +1432,7 @@ export function AdminModals({
                         </p>
                         {selectedOrder.needPrivacy && (
                           <p className="inline-block px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-semibold">
-                            🔒 Khách yêu cầu Privacy chống leak
+                            🔒 Đã cộng +10.000đ Phí Privacy chống leak
                           </p>
                         )}
                       </div>

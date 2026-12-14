@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  PRIVACY_FEE_K,
+  PRIVACY_FEE_VND,
   buildVietQrUrl,
   calculateExactCheckoutAmountVnd,
   evaluateSepayWebhookMatch,
@@ -29,19 +31,26 @@ test('generatePaymentCode produces bank-safe VDC codes without ambiguous 0/O/1/I
   }
 });
 
-test('calculateExactCheckoutAmountVnd sums strictly from each skill price and returns 0 if any skill is unpriced', () => {
-  assert.equal(calculateExactCheckoutAmountVnd([]), 0);
+test('calculateExactCheckoutAmountVnd sums strictly from each skill price, adds +10k when Privacy is checked, and returns 0 if any skill is unpriced', () => {
+  assert.equal(PRIVACY_FEE_K, 10);
+  assert.equal(PRIVACY_FEE_VND, 10000);
+  assert.equal(calculateExactCheckoutAmountVnd([], false), 0);
+  assert.equal(calculateExactCheckoutAmountVnd([], true), 0);
   assert.equal(
-    calculateExactCheckoutAmountVnd([{ price: 8 }, { price: 12 }, { price: 15 }]),
+    calculateExactCheckoutAmountVnd([{ price: 8 }, { price: 12 }, { price: 15 }], false),
     35000
   );
-  // Any skill without an explicit price must NOT fall back to a flat default price
   assert.equal(
-    calculateExactCheckoutAmountVnd([{ price: 10 }, { price: 0 }]),
+    calculateExactCheckoutAmountVnd([{ price: 8 }, { price: 12 }, { price: 15 }], true),
+    45000
+  );
+  // Any skill without an explicit price must NOT fall back to a flat default price (even if Privacy is checked)
+  assert.equal(
+    calculateExactCheckoutAmountVnd([{ price: 10 }, { price: 0 }], true),
     0
   );
   assert.equal(
-    calculateExactCheckoutAmountVnd([{ price: undefined }]),
+    calculateExactCheckoutAmountVnd([{ price: undefined }], true),
     0
   );
   const unpriced = getUnpricedSamples([
@@ -106,25 +115,37 @@ test('extractPaymentCodeFromContent parses VDC codes from messy Vietnamese bank 
   assert.equal(extractPaymentCodeFromContent('chuyen tien an trua'), '');
 });
 
-test('evaluateSepayWebhookMatch blocks outgoing transfers, replays, unpriced samples, underpayments, and client price tampering', () => {
-  // Valid incoming transfer matching exact sum of each skill's price
+test('evaluateSepayWebhookMatch blocks outgoing transfers, replays, unpriced samples, missing +10k Privacy fee, underpayments, and client price tampering', () => {
+  // Valid incoming transfer matching exact sum of each skill's price + mandatory 10k Privacy fee (8k + 15k + 10k = 33,000đ)
   const okRes = evaluateSepayWebhookMatch({
+    transferType: 'in',
+    transferAmount: 33000,
+    sessionStatus: 'pending',
+    sessionAmountVnd: 33000,
+    authoritativeSamplePricesK: [8, 15],
+  });
+  assert.equal(okRes.shouldFulfill, true);
+  assert.equal(okRes.reason, 'ok');
+  assert.equal(okRes.expectedAmountVnd, 33000);
+
+  // Paying only skill sum without mandatory +10k Privacy fee (23,000đ instead of 33,000đ) -> REJECTED!
+  const missingPrivacyRes = evaluateSepayWebhookMatch({
     transferType: 'in',
     transferAmount: 23000,
     sessionStatus: 'pending',
     sessionAmountVnd: 23000,
     authoritativeSamplePricesK: [8, 15],
   });
-  assert.equal(okRes.shouldFulfill, true);
-  assert.equal(okRes.reason, 'ok');
-  assert.equal(okRes.expectedAmountVnd, 23000);
+  assert.equal(missingPrivacyRes.shouldFulfill, false);
+  assert.equal(missingPrivacyRes.reason, 'insufficient_amount');
+  assert.equal(missingPrivacyRes.expectedAmountVnd, 33000);
 
   // Outgoing transfer must be ignored
   const outRes = evaluateSepayWebhookMatch({
     transferType: 'out',
-    transferAmount: 20000,
+    transferAmount: 30000,
     sessionStatus: 'pending',
-    sessionAmountVnd: 20000,
+    sessionAmountVnd: 30000,
     authoritativeSamplePricesK: [20],
   });
   assert.equal(outRes.shouldFulfill, false);
@@ -133,9 +154,9 @@ test('evaluateSepayWebhookMatch blocks outgoing transfers, replays, unpriced sam
   // Already paid session must be idempotent
   const replayRes = evaluateSepayWebhookMatch({
     transferType: 'in',
-    transferAmount: 20000,
+    transferAmount: 30000,
     sessionStatus: 'paid',
-    sessionAmountVnd: 20000,
+    sessionAmountVnd: 30000,
     authoritativeSamplePricesK: [20],
   });
   assert.equal(replayRes.shouldFulfill, false);
@@ -144,15 +165,15 @@ test('evaluateSepayWebhookMatch blocks outgoing transfers, replays, unpriced sam
   // Unpriced skill must NOT auto-fulfill with a guessed default price
   const unpricedRes = evaluateSepayWebhookMatch({
     transferType: 'in',
-    transferAmount: 10000,
+    transferAmount: 20000,
     sessionStatus: 'pending',
-    sessionAmountVnd: 10000,
+    sessionAmountVnd: 20000,
     authoritativeSamplePricesK: [10, 0],
   });
   assert.equal(unpricedRes.shouldFulfill, false);
   assert.equal(unpricedRes.reason, 'unpriced_sample');
 
-  // Client tampered sessionAmountVnd down to 1000 VND for a 25k sample -> REJECTED!
+  // Client tampered sessionAmountVnd down to 1000 VND for a 25k sample (+10k Privacy = 35k) -> REJECTED!
   const tamperedRes = evaluateSepayWebhookMatch({
     transferType: 'in',
     transferAmount: 1000,
@@ -162,7 +183,7 @@ test('evaluateSepayWebhookMatch blocks outgoing transfers, replays, unpriced sam
   });
   assert.equal(tamperedRes.shouldFulfill, false);
   assert.equal(tamperedRes.reason, 'insufficient_amount');
-  assert.equal(tamperedRes.expectedAmountVnd, 25000);
+  assert.equal(tamperedRes.expectedAmountVnd, 35000);
 });
 
 test('bank config helpers sanitize and format cleanly', () => {

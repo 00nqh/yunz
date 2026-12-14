@@ -105,6 +105,7 @@ import {
   calculatePollPercentages,
   calculateSkillShopEstimate,
   consumeFortuneDraw,
+  doesOrderServiceHavePrivacy,
   filterSamples,
   formatOrderSkillLabel,
   getLocalDateKey,
@@ -1522,13 +1523,14 @@ export default function App() {
   );
 
   const skillShopEstimateText = useMemo(
-    () => calculateSkillShopEstimate(selectedSkillObjects),
-    [selectedSkillObjects]
+    () => calculateSkillShopEstimate(selectedSkillObjects, skillNeedPrivacy),
+    [selectedSkillObjects, skillNeedPrivacy]
   );
 
   const skillShopExactVnd = useMemo(
-    () => calculateExactCheckoutAmountVnd(selectedSkillObjects),
-    [selectedSkillObjects]
+    () =>
+      calculateExactCheckoutAmountVnd(selectedSkillObjects, skillNeedPrivacy),
+    [selectedSkillObjects, skillNeedPrivacy]
   );
 
   const skillShopMissingPriceCodes = useMemo(
@@ -1575,6 +1577,13 @@ export default function App() {
         createdAt: serverTimestamp(),
       });
 
+      const baseItemLabels = ticketWithPayment.codes.length
+        ? ticketWithPayment.codes
+        : [`${ticketWithPayment.serviceName} (x${ticketWithPayment.qty})`];
+      const sessionItemLabels = ticketWithPayment.needPrivacy
+        ? [...baseItemLabels, '🔒 Phí Privacy chống leak • +10k']
+        : baseItemLabels;
+
       const sessionPayload = buildPaymentSessionCreateFields({
         sessionId,
         orderId: orderDocId,
@@ -1582,9 +1591,7 @@ export default function App() {
         paymentCode,
         amountVnd: exactVnd,
         sampleIds,
-        itemLabels: ticketWithPayment.codes.length
-          ? ticketWithPayment.codes
-          : [`${ticketWithPayment.serviceName} (x${ticketWithPayment.qty})`],
+        itemLabels: sessionItemLabels,
       });
       await setDoc(doc(db, 'paymentSessions', sessionId), {
         ...sessionPayload,
@@ -1625,6 +1632,7 @@ export default function App() {
       selectedCount: selectedSkillObjects.length,
       clientName: skillClientName,
       clientContact: skillClientContact,
+      needPrivacy: skillNeedPrivacy,
       agreedRules: skillAgreedRules,
     });
     if (err) {
@@ -1664,9 +1672,20 @@ export default function App() {
   };
 
   /* -------------------- ĐÀI KHẮC NGỌC GIẢN — THĨNH MẪU -------------------- */
+  const serviceHasPrivacy = doesOrderServiceHavePrivacy(orderService);
+  const effectiveOrderPrivacy = serviceHasPrivacy && orderNeedPrivacy;
+
+  useEffect(() => {
+    setOrderError('');
+  }, [orderService, orderNeedPrivacy, orderAgreedRules]);
+
+  useEffect(() => {
+    setSkillError('');
+  }, [skillNeedPrivacy, skillAgreedRules, selectedSkillIds]);
+
   const currentEstimate = useMemo(
-    () => calculateOrderEstimate(orderService, orderQty),
-    [orderService, orderQty]
+    () => calculateOrderEstimate(orderService, orderQty, effectiveOrderPrivacy),
+    [orderService, orderQty, effectiveOrderPrivacy]
   );
 
   const handleToggleCodeInOrder = (sample: SampleItem) => {
@@ -1679,9 +1698,11 @@ export default function App() {
   const handleMintJadeOrder = (e: React.FormEvent) => {
     e.preventDefault();
     const err = validateJadeOrder({
+      serviceId: orderService,
       clientName: orderClientName,
       clientContact: orderClientContact,
       musicIdea: orderMusicIdea,
+      needPrivacy: effectiveOrderPrivacy,
       agreedRules: orderAgreedRules,
     });
     if (err) {
@@ -1701,7 +1722,10 @@ export default function App() {
         ? 35000 * orderQty
         : orderService === 'input_code'
         ? 15000 * orderQty
-        : calculateExactCheckoutAmountVnd(matchedSamples);
+        : calculateExactCheckoutAmountVnd(
+            matchedSamples,
+            effectiveOrderPrivacy
+          );
 
     const newTicket: OrderTicket = {
       ticketId: `#NG-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -1713,7 +1737,7 @@ export default function App() {
       vibe: resolvedVibe,
       aspect: orderService === 'remake_skill' ? 'Theo mẫu' : orderAspect,
       codes: orderCodes,
-      needPrivacy: orderNeedPrivacy,
+      needPrivacy: effectiveOrderPrivacy,
       idea: orderMusicIdea.trim(),
       priceDisplay:
         exactOrderVnd >= 1000

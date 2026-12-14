@@ -37,15 +37,28 @@ export function normalizeSettings(
   return merged;
 }
 
+export const PRIVACY_FEE_K = 10;
+
+export function doesOrderServiceHavePrivacy(
+  serviceId: OrderServiceId
+): boolean {
+  return serviceId !== 'edit_req' && serviceId !== 'input_code';
+}
+
 export function calculateOrderEstimate(
   serviceId: OrderServiceId,
-  rawQty: number
+  rawQty: number,
+  includePrivacyFee = false
 ): { serviceName: string; priceDisplay: string; qty: number } {
   const srv =
     ORDER_SERVICES.find((x) => x.id === serviceId) || ORDER_SERVICES[0];
   const qty = Math.max(1, Number(rawQty) || 1);
-  const minTotal = srv.minPrice * qty;
-  const maxTotal = srv.maxPrice * qty;
+  const privacyK =
+    doesOrderServiceHavePrivacy(serviceId) && includePrivacyFee
+      ? PRIVACY_FEE_K
+      : 0;
+  const minTotal = srv.minPrice * qty + privacyK;
+  const maxTotal = srv.maxPrice * qty + privacyK;
   return {
     serviceName: srv.name,
     qty,
@@ -76,8 +89,14 @@ export function formatOrderSkillLabel(sample: SampleItem): string {
     : `${sample.code} (${sample.title})`;
 }
 
-export function calculateSkillShopEstimate(selected: SampleItem[]): string {
-  if (!Array.isArray(selected) || selected.length === 0) return '0đ';
+export function calculateSkillShopEstimate(
+  selected: SampleItem[],
+  includePrivacyFee = false
+): string {
+  const privacyK = includePrivacyFee ? PRIVACY_FEE_K : 0;
+  if (!Array.isArray(selected) || selected.length === 0) {
+    return privacyK > 0 ? `${privacyK}.000đ (Phí Privacy)` : '0đ';
+  }
   let knownTotal = 0;
   let unpricedCount = 0;
   for (const item of selected) {
@@ -88,9 +107,10 @@ export function calculateSkillShopEstimate(selected: SampleItem[]): string {
       unpricedCount += 1;
     }
   }
-  if (unpricedCount === 0) return `${knownTotal}k`;
-  if (knownTotal > 0) {
-    return `${knownTotal}k + ${unpricedCount} mẫu chưa có giá`;
+  const totalWithPrivacy = knownTotal + privacyK;
+  if (unpricedCount === 0) return `${totalWithPrivacy}k`;
+  if (totalWithPrivacy > 0) {
+    return `${totalWithPrivacy}k + ${unpricedCount} mẫu chưa có giá`;
   }
   return 'Chưa có giá';
 }
@@ -167,9 +187,11 @@ export function resolveOrderStyle(
 }
 
 export interface JadeOrderValidationInput {
+  serviceId?: OrderServiceId;
   clientName: string;
   clientContact: string;
   musicIdea: string;
+  needPrivacy: boolean;
   agreedRules: boolean;
 }
 
@@ -186,6 +208,12 @@ export function validateJadeOrder(
   if (!/@\S+/.test(cleanName)) {
     return '⚠️ Mục Tên / @username bắt buộc phải có @username (VD: Vân / @vandiep)!';
   }
+  const requiresPrivacy = doesOrderServiceHavePrivacy(
+    input.serviceId ?? 'remake_skill'
+  );
+  if (requiresPrivacy && !input.needPrivacy) {
+    return '⚠️ Bắt buộc phải tích chọn mục "+Phí Privacy chống leak (+10k)" trước khi tạo đơn!';
+  }
   if (!input.agreedRules) {
     return '⚠️ Vui lòng chạm Đóng Ấn Chu Sa cam kết quy tắc trước khi tạo đơn!';
   }
@@ -196,6 +224,7 @@ export interface SkillShopValidationInput {
   selectedCount: number;
   clientName: string;
   clientContact: string;
+  needPrivacy: boolean;
   agreedRules: boolean;
 }
 
@@ -212,6 +241,9 @@ export function validateSkillShopOrder(
   }
   if (!cleanContact) {
     return '⚠️ Vui lòng điền thông tin liên hệ Tik / FB / Dis!';
+  }
+  if (!input.needPrivacy) {
+    return '⚠️ Bắt buộc phải tích chọn mục "+Phí Privacy chống leak (+10k)" trước khi thanh toán!';
   }
   if (!input.agreedRules) {
     return '⚠️ Hãy chạm Đóng Ấn Chu Sa xác nhận quy tắc giao dịch!';

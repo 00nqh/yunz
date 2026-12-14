@@ -15,6 +15,7 @@ import {
   calculatePollPercentages,
   calculateSkillShopEstimate,
   consumeFortuneDraw,
+  doesOrderServiceHavePrivacy,
   filterSamples,
   formatOrderSkillLabel,
   formatSamplePrice,
@@ -52,23 +53,39 @@ test('hashSecretPin produces deterministic salted hashes', () => {
   assert.ok(a.startsWith('h_'));
 });
 
-test('calculateOrderEstimate handles fixed and ranged pricing services', () => {
+test('calculateOrderEstimate handles fixed and ranged pricing services and skips Privacy on edit_req & input_code', () => {
+  assert.equal(doesOrderServiceHavePrivacy('edit_req'), false);
+  assert.equal(doesOrderServiceHavePrivacy('input_code'), false);
+  assert.equal(doesOrderServiceHavePrivacy('remake_skill'), true);
+
   assert.deepEqual(calculateOrderEstimate('edit_req', 2), {
     serviceName: 'Edit theo yêu cầu',
     qty: 2,
     priceDisplay: '70k',
   });
-  assert.deepEqual(calculateOrderEstimate('input_code', 1), {
+  // Even if includePrivacyFee=true is passed, edit_req & input_code never add +10k
+  assert.deepEqual(calculateOrderEstimate('edit_req', 1, true), {
+    serviceName: 'Edit theo yêu cầu',
+    qty: 1,
+    priceDisplay: '35k',
+  });
+  assert.deepEqual(calculateOrderEstimate('input_code', 1, true), {
     serviceName: 'Nhập code',
     qty: 1,
     priceDisplay: '15k',
   });
-  assert.deepEqual(calculateOrderEstimate('remake_skill', 3), {
+  assert.deepEqual(calculateOrderEstimate('remake_skill', 3, false), {
     serviceName: 'Remake skill',
     qty: 3,
     priceDisplay: '15–21k',
   });
-  assert.equal(calculateSkillShopEstimate([]), '0đ');
+  assert.deepEqual(calculateOrderEstimate('remake_skill', 3, true), {
+    serviceName: 'Remake skill',
+    qty: 3,
+    priceDisplay: '25–31k',
+  });
+  assert.equal(calculateSkillShopEstimate([], false), '0đ');
+  assert.equal(calculateSkillShopEstimate([], true), '10.000đ (Phí Privacy)');
 });
 
 test('resolveOrderStyle adapts style options per service type', () => {
@@ -79,12 +96,13 @@ test('resolveOrderStyle adapts style options per service type', () => {
   assert.equal(resolveOrderStyle('edit_req', 'Múa ảnh'), 'Múa ảnh');
 });
 
-test('validateJadeOrder enforces all 3 required fields, @username, and seal agreement', () => {
+test('validateJadeOrder enforces all 3 required fields, @username, mandatory +10k Privacy fee, and seal agreement', () => {
   assert.ok(
     validateJadeOrder({
       clientName: '',
       clientContact: 'Tik @a',
       musicIdea: 'link',
+      needPrivacy: true,
       agreedRules: true,
     })
   );
@@ -93,34 +111,83 @@ test('validateJadeOrder enforces all 3 required fields, @username, and seal agre
       clientName: 'Vân không có a còng',
       clientContact: 'Tik @a',
       musicIdea: 'link',
+      needPrivacy: true,
       agreedRules: true,
     })
   );
+  // Missing mandatory Privacy checkbox fails for remake_skill, but succeeds for edit_req and input_code
   assert.ok(
     validateJadeOrder({
+      serviceId: 'remake_skill',
       clientName: 'Vân / @vandiep',
       clientContact: 'Tik @vandiep',
       musicIdea: 'https://music.example',
+      needPrivacy: false,
+      agreedRules: true,
+    })
+  );
+  assert.equal(
+    validateJadeOrder({
+      serviceId: 'edit_req',
+      clientName: 'Vân / @vandiep',
+      clientContact: 'Tik @vandiep',
+      musicIdea: 'https://music.example',
+      needPrivacy: false,
+      agreedRules: true,
+    }),
+    null
+  );
+  assert.equal(
+    validateJadeOrder({
+      serviceId: 'input_code',
+      clientName: 'Vân / @vandiep',
+      clientContact: 'Tik @vandiep',
+      musicIdea: 'https://music.example',
+      needPrivacy: false,
+      agreedRules: true,
+    }),
+    null
+  );
+  assert.ok(
+    validateJadeOrder({
+      serviceId: 'remake_skill',
+      clientName: 'Vân / @vandiep',
+      clientContact: 'Tik @vandiep',
+      musicIdea: 'https://music.example',
+      needPrivacy: true,
       agreedRules: false,
     })
   );
   assert.equal(
     validateJadeOrder({
+      serviceId: 'remake_skill',
       clientName: 'Vân / @vandiep',
       clientContact: 'Tik @vandiep',
       musicIdea: 'https://music.example',
+      needPrivacy: true,
       agreedRules: true,
     }),
     null
   );
 });
 
-test('validateSkillShopOrder requires >= 1 skill, @username, contact, and seal', () => {
+test('validateSkillShopOrder requires >= 1 skill, @username, contact, mandatory +10k Privacy fee, and seal', () => {
   assert.ok(
     validateSkillShopOrder({
       selectedCount: 0,
       clientName: '@a',
       clientContact: 'fb',
+      needPrivacy: true,
+      agreedRules: true,
+    })
+  );
+  // Missing mandatory Privacy checkbox must fail validation
+  assert.ok(
+    validateSkillShopOrder({
+      selectedCount: 2,
+      clientName: 'Linh @linh',
+      clientContact: 'Dis linh#1',
+      needPrivacy: false,
       agreedRules: true,
     })
   );
@@ -129,6 +196,7 @@ test('validateSkillShopOrder requires >= 1 skill, @username, contact, and seal',
       selectedCount: 2,
       clientName: 'Linh @linh',
       clientContact: 'Dis linh#1',
+      needPrivacy: true,
       agreedRules: true,
     }),
     null
@@ -436,9 +504,12 @@ test('per-skill price sanitization, formatting, and dynamic Skill Shop estimates
   const unpricedC = { ...INITIAL_DEMO_SAMPLES[2], code: '#S12', title: 'Tơ Hồng', price: 0 };
 
   assert.equal(calculateSkillShopEstimate([]), '0đ');
-  assert.equal(calculateSkillShopEstimate([pricedA, pricedB]), '25k');
-  assert.equal(calculateSkillShopEstimate([pricedA, unpricedC]), '10k + 1 mẫu chưa có giá');
-  assert.equal(calculateSkillShopEstimate([unpricedC]), 'Chưa có giá');
+  assert.equal(calculateSkillShopEstimate([pricedA, pricedB], false), '25k');
+  assert.equal(calculateSkillShopEstimate([pricedA, pricedB], true), '35k');
+  assert.equal(calculateSkillShopEstimate([pricedA, unpricedC], false), '10k + 1 mẫu chưa có giá');
+  assert.equal(calculateSkillShopEstimate([pricedA, unpricedC], true), '20k + 1 mẫu chưa có giá');
+  assert.equal(calculateSkillShopEstimate([unpricedC], false), 'Chưa có giá');
+  assert.equal(calculateSkillShopEstimate([unpricedC], true), '10k + 1 mẫu chưa có giá');
   assert.equal(formatOrderSkillLabel(pricedA), '#S10 (Hoả Điệp) • 10k');
   assert.equal(formatOrderSkillLabel(unpricedC), '#S12 (Tơ Hồng)');
 });
