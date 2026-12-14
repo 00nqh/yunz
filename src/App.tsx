@@ -33,7 +33,7 @@ import {
   FILTER_TAGS,
   INITIAL_DEMO_SAMPLES,
   INITIAL_GUEST_NOTES,
-  MELODY_TRACKS,
+  NEW_CODES_FILTER_TAG,
   SAMPLE_CATEGORIES,
   SHOWCASE_PAGE_SIZE,
   getThemeConfig,
@@ -99,6 +99,7 @@ import {
   normalizeSettings,
   paginateSamples,
   resolveOrderStyle,
+  rollFortuneOutcome,
   sanitizeSamplePrice,
   sanitizeSamplesForStorage,
   sortSamplesNewestFirst,
@@ -106,12 +107,12 @@ import {
   validateSkillShopOrder,
   validateVipPasscode,
   type FortuneDailyState,
+  type FortuneMissBlessing,
 } from './utils/logic';
 import {
   deleteMediaBlob,
   downloadOrderTicketPng,
   extractPureAudioBlob,
-  getAudioContextConstructor,
   loadMediaBlob,
   probeAlbumVideo,
   safeGetStorage,
@@ -119,6 +120,7 @@ import {
   safeSetStorage,
   saveMediaBlob,
 } from './utils/storage';
+import { sharedVideoCoordinator } from './utils/videoPlaybackManager';
 import { CelestialBackdropCanvas } from './components/CelestialBackdropCanvas';
 import { CultivationSampleViewport } from './components/CultivationSampleViewport';
 import { PublicModals } from './components/PublicModals';
@@ -210,8 +212,6 @@ export default function App() {
   const [musicOpen, setMusicOpen] = useState(false);
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [trackIndex, setTrackIndex] = useState(0);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const musicTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const customAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [localCustomTracks, setLocalCustomTracks] = useState<
@@ -229,9 +229,6 @@ export default function App() {
     return [...cloudCustomTracks, ...localOnly];
   }, [cloudCustomTracks, localCustomTracks]);
 
-  const [hideDefaultTracks, setHideDefaultTracks] = useState<boolean>(() =>
-    safeGetStorage<boolean>('vdc_hide_default_tracks_v1', false)
-  );
   const [customTrackUrlsMap, setCustomTrackUrlsMap] = useState<
     Record<string, string>
   >({});
@@ -257,7 +254,11 @@ export default function App() {
   /* -------------------- MODAL CÔNG KHAI -------------------- */
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
   const [fortuneSample, setFortuneSample] = useState<SampleItem | null>(null);
+  const [fortuneShaking, setFortuneShaking] = useState(false);
+  const [fortuneMissBlessing, setFortuneMissBlessing] =
+    useState<FortuneMissBlessing | null>(null);
   const [fortuneLimitReached, setFortuneLimitReached] = useState(false);
+  const fortuneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [fortuneDailyState, setFortuneDailyState] = useState<FortuneDailyState>(
     () =>
       safeGetStorage<FortuneDailyState>('vdc_fortune_daily_v1', {
@@ -539,10 +540,6 @@ export default function App() {
     [localCustomTracks]
   );
   useEffect(
-    () => safeSetStorage('vdc_hide_default_tracks_v1', hideDefaultTracks),
-    [hideDefaultTracks]
-  );
-  useEffect(
     () => safeSetStorage('vdc_fortune_daily_v1', fortuneDailyState),
     [fortuneDailyState]
   );
@@ -571,6 +568,23 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  // Suspend background video decoders whenever any modal (especially Admin / File Picker) is open
+  // so iOS Safari does not exceed its hardware decoder / Jetsam RAM ceiling and reload the tab.
+  useEffect(() => {
+    const anyModalOpen = showAdminModal || activeModal !== null;
+    const allVideosSuspended =
+      showAdminModal ||
+      (activeModal !== null &&
+        activeModal !== 'newSamples' &&
+        activeModal !== 'skillShop');
+    sharedVideoCoordinator.setBackgroundSuspended(anyModalOpen);
+    sharedVideoCoordinator.setAllSuspended(allVideosSuspended);
+    return () => {
+      sharedVideoCoordinator.setBackgroundSuspended(false);
+      sharedVideoCoordinator.setAllSuspended(false);
+    };
+  }, [showAdminModal, activeModal]);
+
   // Public Firestore real-time sync (readable by all visitors without login)
   useEffect(() => {
     if (!authReady) return;
@@ -598,9 +612,6 @@ export default function App() {
             priceReference: typeof d.priceReference === 'string' ? d.priceReference : prev.priceReference,
           })
         );
-        if (typeof d.hideDefaultTracks === 'boolean') {
-          setHideDefaultTracks(d.hideDefaultTracks);
-        }
       },
       (error) => {
         handleFirestoreError(error, OperationType.GET, 'settings/pavilion');
@@ -948,24 +959,10 @@ export default function App() {
         src: settings.customMp3Url,
       });
     }
-    if (!hideDefaultTracks || list.length === 0) {
-      MELODY_TRACKS.forEach((m, idx) => {
-        list.push({
-          id: `default_${idx}`,
-          name: m.name,
-          type: 'synth',
-          notes: m.notes,
-        });
-      });
-    }
     return list;
-  }, [customTracks, customTrackUrlsMap, settings.customMp3Url, hideDefaultTracks]);
+  }, [customTracks, customTrackUrlsMap, settings.customMp3Url]);
 
   const stopMusic = useCallback(() => {
-    if (musicTimerRef.current) {
-      clearInterval(musicTimerRef.current);
-      musicTimerRef.current = null;
-    }
     if (customAudioRef.current) {
       customAudioRef.current.pause();
     }
@@ -975,7 +972,10 @@ export default function App() {
   const startMusic = useCallback(
     (targetIdx = trackIndex) => {
       stopMusic();
-      if (playableTracks.length === 0) return;
+      if (playableTracks.length === 0) {
+        triggerToast('🎵 Hiện chưa có bài nhạc nào trong Góc nhạc.');
+        return;
+      }
       const safeIdx =
         typeof targetIdx === 'number' &&
         targetIdx >= 0 &&
@@ -984,54 +984,12 @@ export default function App() {
           : 0;
       const chosen = playableTracks[safeIdx] || playableTracks[0];
 
-      if (chosen.type === 'audio' && chosen.src && customAudioRef.current) {
+      if (chosen?.src && customAudioRef.current) {
         customAudioRef.current.src = chosen.src;
         customAudioRef.current
           .play()
           .then(() => setMusicPlaying(true))
           .catch(() => triggerToast('⚠️ Chạm lại nút Bật để phát nhạc!'));
-        return;
-      }
-
-      try {
-        const AudioCtx = getAudioContextConstructor();
-        if (!AudioCtx) return;
-        if (!audioCtxRef.current) {
-          audioCtxRef.current = new AudioCtx();
-        }
-        if (audioCtxRef.current.state === 'suspended') {
-          void audioCtxRef.current.resume();
-        }
-
-        const notes = chosen.notes || MELODY_TRACKS[0].notes;
-        let step = 0;
-
-        const playPluck = () => {
-          const ctx = audioCtxRef.current;
-          if (!ctx) return;
-          const freq = notes[step % notes.length];
-          step += 1;
-
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(freq, ctx.currentTime);
-
-          gain.gain.setValueAtTime(0.001, ctx.currentTime);
-          gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.04);
-          gain.gain.exponentialRampToValueAtTime(0.0008, ctx.currentTime + 1.15);
-
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start();
-          osc.stop(ctx.currentTime + 1.2);
-        };
-
-        playPluck();
-        musicTimerRef.current = setInterval(playPluck, 950);
-        setMusicPlaying(true);
-      } catch {
-        triggerToast('⚠️ Trình duyệt chặn tự phát âm thanh!');
       }
     },
     [trackIndex, playableTracks, stopMusic, triggerToast]
@@ -1176,12 +1134,6 @@ export default function App() {
     triggerToast(`🗑️ Đã xoá bài "${track.name}"`);
   };
 
-  useEffect(() => {
-    return () => {
-      if (musicTimerRef.current) clearInterval(musicTimerRef.current);
-    };
-  }, []);
-
   /* -------------------- ĐÀI BÌNH CHỌN SKILL -------------------- */
   const userVotedChoice = votedPollsMap[skillPoll.pollId] || null;
   const {
@@ -1280,10 +1232,30 @@ export default function App() {
     getLocalDateKey()
   );
 
+  useEffect(() => {
+    if (activeModal !== 'fortuneSlip' && fortuneTimerRef.current) {
+      clearTimeout(fortuneTimerRef.current);
+      fortuneTimerRef.current = null;
+      setFortuneShaking(false);
+    }
+  }, [activeModal]);
+
+  useEffect(() => {
+    return () => {
+      if (fortuneTimerRef.current) {
+        clearTimeout(fortuneTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleDrawFortuneSample = () => {
+    if (fortuneShaking) return;
+
     if (publicCodeSamples.length === 0) {
       setFortuneLimitReached(false);
       setFortuneSample(null);
+      setFortuneMissBlessing(null);
+      setFortuneShaking(false);
       setActiveModal('fortuneSlip');
       return;
     }
@@ -1302,6 +1274,8 @@ export default function App() {
             ) || null
           : null;
       setFortuneLimitReached(true);
+      setFortuneShaking(false);
+      setFortuneMissBlessing(null);
       setFortuneSample(lastToday);
       setActiveModal('fortuneSlip');
       triggerToast(
@@ -1318,19 +1292,46 @@ export default function App() {
             (s) => s.id !== fortuneDailyState.lastSampleId
           )
         : publicCodeSamples;
-    const picked = pool[Math.floor(Math.random() * pool.length)];
 
-    const result = consumeFortuneDraw(fortuneDailyState, todayKey, picked.id);
+    // 35% chance to drop a code; 65% chance to receive a poetic blessing slip without code
+    const outcome = rollFortuneOutcome(pool);
+    const result = consumeFortuneDraw(
+      fortuneDailyState,
+      todayKey,
+      outcome.won ? outcome.sample.id : undefined
+    );
     if (!result.allowed) {
       setFortuneLimitReached(true);
+      setFortuneShaking(false);
       setActiveModal('fortuneSlip');
       return;
     }
 
+    if (fortuneTimerRef.current) {
+      clearTimeout(fortuneTimerRef.current);
+    }
+
+    // Commit daily draw immediately so closing mid-animation cannot reroll for free
     setFortuneDailyState(result.nextState);
     setFortuneLimitReached(false);
-    setFortuneSample(picked);
+    setFortuneSample(null);
+    setFortuneMissBlessing(null);
+    setFortuneShaking(true);
     setActiveModal('fortuneSlip');
+
+    fortuneTimerRef.current = setTimeout(() => {
+      fortuneTimerRef.current = null;
+      setFortuneShaking(false);
+      if (outcome.won) {
+        setFortuneSample(outcome.sample);
+        setFortuneMissBlessing(null);
+        triggerToast(`🎉 Đại Cát! Bạn rút trúng code ${outcome.sample.code}!`);
+      } else {
+        setFortuneSample(null);
+        setFortuneMissBlessing(outcome.blessing);
+        triggerToast('🍃 Quẻ Bình An — lần gieo này chưa rớt code!');
+      }
+    }, 1750);
   };
 
   /* -------------------- NƠI MUA SKILL -------------------- */
@@ -2452,7 +2453,7 @@ export default function App() {
     if (isOwnerUnlocked) {
       try {
         await setDoc(doc(db, 'settings', 'pavilion'), {
-          ...buildPavilionSettingsFields(nextSettings, hideDefaultTracks),
+          ...buildPavilionSettingsFields(nextSettings, true),
           updatedAt: serverTimestamp(),
         });
         await setDoc(doc(db, 'settings', 'private'), {
@@ -2474,21 +2475,6 @@ export default function App() {
         ? '☁️ Đã lưu tuỳ chỉnh & kết nối Kho Video Cloudinary!'
         : '☁️ Đã lưu & đồng bộ toàn bộ tuỳ chỉnh Động Phủ!'
     );
-  };
-
-  const handleToggleHideDefaultTracks = async (checked: boolean) => {
-    setHideDefaultTracks(checked);
-    setTrackIndex(0);
-    if (isOwnerUnlocked) {
-      try {
-        await setDoc(doc(db, 'settings', 'pavilion'), {
-          ...buildPavilionSettingsFields(settings, checked),
-          updatedAt: serverTimestamp(),
-        });
-      } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, 'settings/pavilion');
-      }
-    }
   };
 
   const handleDeleteOrder = async (order: OrderTicket) => {
@@ -2550,7 +2536,7 @@ export default function App() {
 
   return (
     <>
-      <audio ref={customAudioRef} loop preload="auto" className="hidden" />
+      <audio ref={customAudioRef} loop preload="none" className="hidden" />
 
       {!entered ? (
         <main
@@ -2590,7 +2576,7 @@ export default function App() {
               onClick={() => {
                 setEntered(true);
                 setActiveModal('newSamples');
-                if (!musicPlaying) {
+                if (!musicPlaying && playableTracks.length > 0) {
                   startMusic(trackIndex);
                 }
               }}
@@ -2638,7 +2624,10 @@ export default function App() {
           data-theme={themeMode}
           className={`font-body-sans min-h-screen ${theme.pageBg} text-slate-100 pb-20 relative overflow-x-hidden`}
         >
-          <CelestialBackdropCanvas mode={themeMode} />
+          <CelestialBackdropCanvas
+            mode={themeMode}
+            paused={showAdminModal || activeModal !== null}
+          />
 
           <div className="relative z-10 max-w-md mx-auto min-h-screen px-3.5 pt-4 space-y-3.5">
             {/* HEADER */}
@@ -2770,75 +2759,80 @@ export default function App() {
 
                 {musicOpen && (
                   <div className="mt-2.5 pt-2.5 px-1 border-t border-[#3a5874]/35 space-y-2 text-xs">
-                    <div className="text-[11px] text-slate-300 flex items-center justify-between px-1">
-                      <span>Giai điệu hiện tại:</span>
-                      <strong className="text-sky-200 truncate max-w-[62%]">
-                        {playableTracks[Number(trackIndex) || 0]?.name ||
-                          playableTracks[0]?.name}
-                      </strong>
-                    </div>
+                    {playableTracks.length === 0 ? (
+                      <p className="text-[11px] text-slate-400 text-center py-1.5">
+                        Chưa có bản nhạc nào trong Góc nhạc.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="text-[11px] text-slate-300 flex items-center justify-between px-1">
+                          <span>Giai điệu hiện tại:</span>
+                          <strong className="text-sky-200 truncate max-w-[62%]">
+                            {playableTracks[Number(trackIndex) || 0]?.name ||
+                              playableTracks[0]?.name}
+                          </strong>
+                        </div>
 
-                    {playableTracks.length > 1 && (
-                      <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
-                        {playableTracks.map((tr, idx) => {
-                          const active = (Number(trackIndex) || 0) === idx;
-                          return (
+                        {playableTracks.length > 1 && (
+                          <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+                            {playableTracks.map((tr, idx) => {
+                              const active = (Number(trackIndex) || 0) === idx;
+                              return (
+                                <button
+                                  key={tr.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setTrackIndex(idx);
+                                    startMusic(idx);
+                                  }}
+                                  className={`w-full text-left px-3 py-1.5 rounded-full text-[11px] flex items-center justify-between transition cursor-pointer ${
+                                    active
+                                      ? 'bg-[#1e3a52] border border-sky-300/50 text-sky-100 font-semibold'
+                                      : 'bg-[#132535]/70 text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  <span className="truncate">
+                                    {active ? '🎶 ' : '♪ '}
+                                    {tr.name}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {playableTracks.length > 1 && (
+                          <div className="grid grid-cols-2 gap-2">
                             <button
-                              key={tr.id}
                               type="button"
                               onClick={() => {
-                                setTrackIndex(idx);
-                                startMusic(idx);
+                                const next =
+                                  ((Number(trackIndex) || 0) + 1) %
+                                  playableTracks.length;
+                                setTrackIndex(next);
+                                startMusic(next);
                               }}
-                              className={`w-full text-left px-3 py-1.5 rounded-full text-[11px] flex items-center justify-between transition cursor-pointer ${
-                                active
-                                  ? 'bg-[#1e3a52] border border-sky-300/50 text-sky-100 font-semibold'
-                                  : 'bg-[#132535]/70 text-slate-300 hover:text-white'
-                              }`}
+                              className="py-2 px-3 rounded-full bg-[#132535] border border-[#3a5874]/55 text-slate-100 hover:border-sky-300/50 font-semibold cursor-pointer"
                             >
-                              <span className="truncate">
-                                {active ? '🎶 ' : '♪ '}
-                                {tr.name}
-                              </span>
-                              {tr.type === 'audio' && (
-                                <span className="text-[9px] text-sky-300 shrink-0 ml-2">
-                                  Custom
-                                </span>
-                              )}
+                              🎵 Đổi giai điệu
                             </button>
-                          );
-                        })}
-                      </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const rnd = Math.floor(
+                                  Math.random() * playableTracks.length
+                                );
+                                setTrackIndex(rnd);
+                                startMusic(rnd);
+                              }}
+                              className="py-2 px-3 rounded-full bg-[#132535] border border-[#3a5874]/55 text-slate-100 hover:border-sky-300/50 font-semibold cursor-pointer"
+                            >
+                              🔀 Ngẫu nhiên
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next =
-                            ((Number(trackIndex) || 0) + 1) %
-                            Math.max(1, playableTracks.length);
-                          setTrackIndex(next);
-                          startMusic(next);
-                        }}
-                        className="py-2 px-3 rounded-full bg-[#132535] border border-[#3a5874]/55 text-slate-100 hover:border-sky-300/50 font-semibold cursor-pointer"
-                      >
-                        🎵 Đổi giai điệu
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const rnd = Math.floor(
-                            Math.random() * Math.max(1, playableTracks.length)
-                          );
-                          setTrackIndex(rnd);
-                          startMusic(rnd);
-                        }}
-                        className="py-2 px-3 rounded-full bg-[#132535] border border-[#3a5874]/55 text-slate-100 hover:border-sky-300/50 font-semibold cursor-pointer"
-                      >
-                        🔀 Ngẫu nhiên
-                      </button>
-                    </div>
                   </div>
                 )}
               </div>
@@ -2879,14 +2873,17 @@ export default function App() {
                 </p>
                 <button
                   type="button"
+                  disabled={fortuneShaking}
                   onClick={handleDrawFortuneSample}
-                  className={`px-6 py-2.5 rounded-full text-xs font-bold cursor-pointer ${
+                  className={`px-6 py-2.5 rounded-full text-xs font-bold cursor-pointer transition transform active:scale-95 disabled:opacity-60 ${
                     remainingFortuneDraws > 0
                       ? theme.primaryBtn
                       : 'bg-white/10 border border-white/15 text-slate-300 hover:bg-white/15'
                   }`}
                 >
-                  {remainingFortuneDraws > 0
+                  {fortuneShaking
+                    ? '🎋 Đang lắc ống xăm...'
+                    : remainingFortuneDraws > 0
                     ? '🎲 Lắc Ống Xăm Nhận Code'
                     : '🔒 Hết lượt hôm nay'}
                 </button>
@@ -3052,7 +3049,9 @@ export default function App() {
               <section id="showcase-grid" className="space-y-2.5">
                 <div className="flex items-center justify-between px-1">
                   <h2 className="font-display-serif text-xl font-bold text-[#fff5e0]">
-                    Tàng Ảnh Trưng Bày ({filteredSamples.length})
+                    {activeTag === NEW_CODES_FILTER_TAG
+                      ? `Code Mới Ra Lò (${filteredSamples.length})`
+                      : `Tàng Ảnh Trưng Bày (${filteredSamples.length})`}
                   </h2>
                   <button
                     type="button"
@@ -3383,8 +3382,11 @@ export default function App() {
             skillError={skillError}
             onMintSkillShopOrder={handleMintSkillShopOrder}
             fortuneSample={fortuneSample}
+            fortuneShaking={fortuneShaking}
+            fortuneMissBlessing={fortuneMissBlessing}
             fortuneLimitReached={fortuneLimitReached}
             remainingFortuneDraws={remainingFortuneDraws}
+            onRetryFortuneDraw={handleDrawFortuneSample}
             samplesLoading={!cloudSamplesLoaded && samples.length === 0}
             vipInputPin={vipInputPin}
             setVipInputPin={setVipInputPin}
@@ -3462,10 +3464,6 @@ export default function App() {
             newTrackLink={newTrackLink}
             setNewTrackLink={setNewTrackLink}
             extractingAudio={extractingAudio}
-            hideDefaultTracks={hideDefaultTracks}
-            setHideDefaultTracks={(checked) => {
-              void handleToggleHideDefaultTracks(checked);
-            }}
             customTracks={customTracks}
             onPickCustomMusicFile={handlePickCustomMusicFile}
             onSaveNewMusicTrack={handleSaveNewMusicTrack}

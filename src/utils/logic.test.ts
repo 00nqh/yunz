@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INITIAL_DEMO_SAMPLES, SAMPLE_CATEGORIES } from '../constants';
+import {
+  FILTER_TAGS,
+  INITIAL_DEMO_SAMPLES,
+  NEW_CODES_FILTER_TAG,
+  SAMPLE_CATEGORIES,
+  SKILL_SHOP_CATEGORIES,
+} from '../constants';
 import {
   DAILY_FORTUNE_LIMIT,
+  FORTUNE_WIN_PROBABILITY,
+  NEW_CODES_MAX_ITEMS,
   calculateOrderEstimate,
   calculatePollPercentages,
   calculateSkillShopEstimate,
@@ -15,14 +23,17 @@ import {
   getNextSampleCode,
   getRemainingFortuneDraws,
   hashSecretPin,
+  isShowcaseCodeSample,
   isShowcaseSample,
   isValidExternalVideoUrl,
   lookupOrders,
+  matchesSampleCategory,
   normalizeSettings,
   paginateSamples,
   parseGuideBlocks,
   resolveOrderSelectedSkills,
   resolveOrderStyle,
+  rollFortuneOutcome,
   sanitizeSamplePrice,
   sanitizeSamplesForStorage,
   sortSamplesNewestFirst,
@@ -138,11 +149,23 @@ test('calculatePollPercentages sums cleanly to 100%', () => {
   });
 });
 
-test('filterSamples supports tags, VIP lock filter, new filter, and search query', () => {
+test('filterSamples supports Skill, Intro, Màu, Pj, VIP lock, Code mới ra lò, and search query', () => {
+  assert.deepEqual(
+    [...FILTER_TAGS],
+    ['Tất cả', NEW_CODES_FILTER_TAG, 'Skill', 'Intro', 'Màu', 'Pj', '🔒']
+  );
+  assert.deepEqual(
+    [...SKILL_SHOP_CATEGORIES],
+    ['Tất cả', 'Skill', 'Intro', 'Màu', 'Pj']
+  );
   assert.equal(filterSamples(INITIAL_DEMO_SAMPLES, 'Tất cả', '').length, 6);
-  assert.equal(filterSamples(INITIAL_DEMO_SAMPLES, '🌟 Mới ra lò', '').length, 3);
+  assert.equal(filterSamples(INITIAL_DEMO_SAMPLES, 'Skill', '').length, 3);
+  assert.equal(filterSamples(INITIAL_DEMO_SAMPLES, 'Intro', '').length, 1);
+  assert.equal(filterSamples(INITIAL_DEMO_SAMPLES, 'Màu', '').length, 1);
+  assert.equal(filterSamples(INITIAL_DEMO_SAMPLES, 'Pj', '').length, 1);
   assert.equal(filterSamples(INITIAL_DEMO_SAMPLES, '🔒', '').length, 1);
-  assert.equal(filterSamples(INITIAL_DEMO_SAMPLES, 'Velocity', '').length, 1);
+  assert.equal(matchesSampleCategory('Múa skill', 'Skill'), true);
+  assert.equal(matchesSampleCategory('Coloring', 'Màu'), true);
   const byCode = filterSamples(INITIAL_DEMO_SAMPLES, 'Tất cả', '#s03');
   assert.equal(byCode.length, 1);
   assert.equal(byCode[0].id, 'demo_3');
@@ -194,13 +217,15 @@ test('SAMPLE_CATEGORIES contains exactly Skill, Intro, Màu, Code, and Pj', () =
   assert.deepEqual([...SAMPLE_CATEGORIES], ['Skill', 'Intro', 'Màu', 'Code', 'Pj']);
 });
 
-test('isShowcaseSample and filterSamples exclude non-showcase code videos from showcase grid', () => {
+test('isShowcaseSample, isShowcaseCodeSample, and filterSamples exclude Gieo Quẻ codes from Code mới ra lò', () => {
   const codeOnlyQr = {
     ...INITIAL_DEMO_SAMPLES[0],
     id: 'code_qr_1',
     code: '#S99',
     title: 'Code QR Gieo Quẻ',
     category: 'Code',
+    isNew: true,
+    isDemo: false,
     codeType: 'skill_qr' as const,
   };
   const codeOnlyDrv = {
@@ -209,29 +234,94 @@ test('isShowcaseSample and filterSamples exclude non-showcase code videos from s
     code: '#S98',
     title: 'ID Nhạc Dài',
     category: 'Code',
+    isNew: true,
+    isDemo: false,
     codeType: 'long_drv' as const,
   };
-  const showcaseCode = {
+  const showcaseCodeCategory = {
     ...INITIAL_DEMO_SAMPLES[0],
-    id: 'showcase_code_1',
+    id: 'code_showcase_1',
     code: '#S97',
-    title: 'Mẫu Trưng Bày Mới',
+    title: 'Code Trưng Bày Mới',
+    category: 'Code',
+    isNew: true,
+    isDemo: false,
+    codeType: 'none' as const,
+  };
+  const showcaseIntro = {
+    ...INITIAL_DEMO_SAMPLES[0],
+    id: 'showcase_intro_1',
+    code: '#S96',
+    title: 'Mẫu Intro Mới',
     category: 'Intro',
+    isNew: true,
+    isDemo: false,
     codeType: 'none' as const,
   };
 
   assert.equal(isShowcaseSample(codeOnlyQr), false);
   assert.equal(isShowcaseSample(codeOnlyDrv), false);
-  assert.equal(isShowcaseSample(showcaseCode), true);
+  assert.equal(isShowcaseSample(showcaseCodeCategory), true);
+  assert.equal(isShowcaseSample(showcaseIntro), true);
   assert.equal(isShowcaseSample(INITIAL_DEMO_SAMPLES[5]), true); // vip_locked
 
-  const combined = [codeOnlyQr, codeOnlyDrv, showcaseCode, ...INITIAL_DEMO_SAMPLES];
+  assert.equal(isShowcaseCodeSample(codeOnlyQr), false);
+  assert.equal(isShowcaseCodeSample(codeOnlyDrv), false);
+  assert.equal(isShowcaseCodeSample(showcaseCodeCategory), true);
+  assert.equal(isShowcaseCodeSample(showcaseIntro), false);
+
+  const combined = [
+    codeOnlyQr,
+    codeOnlyDrv,
+    showcaseCodeCategory,
+    showcaseIntro,
+    ...INITIAL_DEMO_SAMPLES,
+  ];
+  // Main "Tất cả" excludes Gieo Quẻ code-only videos
   const visible = filterSamples(combined, 'Tất cả', '');
-  assert.equal(visible.length, INITIAL_DEMO_SAMPLES.length + 1);
+  assert.equal(visible.length, INITIAL_DEMO_SAMPLES.length + 2);
   assert.equal(visible.some((s) => s.id === 'code_qr_1'), false);
   assert.equal(visible.some((s) => s.id === 'code_drv_1'), false);
-  assert.equal(visible.some((s) => s.id === 'showcase_code_1'), true);
+  assert.equal(visible.some((s) => s.id === 'code_showcase_1'), true);
+  assert.equal(visible.some((s) => s.id === 'showcase_intro_1'), true);
   assert.equal(filterSamples(combined, 'Tất cả', '#s99').length, 0);
+
+  // "🌟 Code mới ra lò" excludes Gieo Quẻ QR/DRV codes, while keeping showcase Codes AND new skills/intros/pj
+  const newCodes = filterSamples(combined, NEW_CODES_FILTER_TAG, '');
+  assert.deepEqual(
+    newCodes.map((s) => s.id),
+    ['code_showcase_1', 'showcase_intro_1', 'demo_1', 'demo_2', 'demo_3']
+  );
+  assert.equal(newCodes.some((s) => s.id === 'code_qr_1'), false);
+  assert.equal(newCodes.some((s) => s.id === 'code_drv_1'), false);
+  assert.equal(newCodes.some((s) => s.id === 'demo_4'), false);
+  assert.equal(filterSamples(combined, NEW_CODES_FILTER_TAG, '#s99').length, 0);
+  assert.equal(filterSamples(combined, NEW_CODES_FILTER_TAG, '#s97').length, 1);
+  assert.equal(filterSamples(combined, NEW_CODES_FILTER_TAG, '#s96').length, 1);
+
+  // Strictly caps "🌟 Code mới ra lò" to the first 6 newest items
+  assert.equal(NEW_CODES_MAX_ITEMS, 6);
+  const nineNewItems = Array.from({ length: 9 }, (_, i) => ({
+    ...INITIAL_DEMO_SAMPLES[0],
+    id: `new_item_${i + 1}`,
+    code: `#S${80 - i}`,
+    title: `Mẫu Mới ${i + 1}`,
+    category: i % 2 === 0 ? 'Code' : 'Skill',
+    isNew: true,
+    isDemo: false,
+    codeType: 'none' as const,
+  }));
+  const capped = filterSamples(
+    [codeOnlyQr, ...nineNewItems],
+    NEW_CODES_FILTER_TAG,
+    ''
+  );
+  assert.equal(capped.length, 6);
+  assert.deepEqual(
+    capped.map((s) => s.id),
+    ['new_item_1', 'new_item_2', 'new_item_3', 'new_item_4', 'new_item_5', 'new_item_6']
+  );
+  assert.equal(filterSamples([codeOnlyQr, ...nineNewItems], NEW_CODES_FILTER_TAG, '#S74').length, 0);
 });
 
 test('paginateSamples limits visible items to 6 per page and computes remaining count', () => {
@@ -413,13 +503,53 @@ test('daily Gieo Quẻ limit allows 2 draws per day, blocks the 3rd, and resets 
   assert.equal(draw3.nextState.count, 2);
   assert.equal(draw3.nextState.lastSampleId, 'sample_2');
 
-  // Resets automatically on the next calendar day
+  // Resets automatically on the next calendar day and does not leak yesterday's sampleId on a miss
   assert.equal(getRemainingFortuneDraws(draw2.nextState, day2), 2);
-  const nextDayDraw = consumeFortuneDraw(draw2.nextState, day2, 'sample_4');
-  assert.equal(nextDayDraw.allowed, true);
-  assert.equal(nextDayDraw.remaining, 1);
-  assert.equal(nextDayDraw.nextState.dateKey, day2);
-  assert.equal(nextDayDraw.nextState.count, 1);
+  const nextDayMiss = consumeFortuneDraw(draw2.nextState, day2, undefined);
+  assert.equal(nextDayMiss.allowed, true);
+  assert.equal(nextDayMiss.remaining, 1);
+  assert.equal(nextDayMiss.nextState.dateKey, day2);
+  assert.equal(nextDayMiss.nextState.count, 1);
+  assert.equal(nextDayMiss.nextState.lastSampleId, undefined);
+});
+
+test('rollFortuneOutcome enforces exact 35% code drop rate and returns poetic blessing on 65% miss', () => {
+  assert.equal(FORTUNE_WIN_PROBABILITY, 0.35);
+
+  const pool = INITIAL_DEMO_SAMPLES.slice(0, 3);
+
+  // Strictly below 0.35 -> wins a sample
+  const winLow = rollFortuneOutcome(pool, 0.0, 0.1);
+  assert.equal(winLow.won, true);
+  if (winLow.won) assert.equal(winLow.sample.id, pool[0].id);
+
+  const winEdge = rollFortuneOutcome(pool, 0.3499, 0.7);
+  assert.equal(winEdge.won, true);
+  if (winEdge.won) assert.equal(winEdge.sample.id, pool[2].id);
+
+  // At or above 0.35 -> misses and returns a blessing slip
+  const missEdge = rollFortuneOutcome(pool, 0.35, 0.2);
+  assert.equal(missEdge.won, false);
+  if (!missEdge.won) {
+    assert.ok(missEdge.blessing.title.length > 0);
+    assert.ok(missEdge.blessing.verse.length > 0);
+  }
+
+  const missHigh = rollFortuneOutcome(pool, 0.99, 0.8);
+  assert.equal(missHigh.won, false);
+
+  // Empty pool always misses even if roll < 0.35
+  const emptyMiss = rollFortuneOutcome([], 0.01, 0.5);
+  assert.equal(emptyMiss.won, false);
+
+  // Exact 350/1000 wins across uniform [0, 1) distribution
+  let wins = 0;
+  for (let i = 0; i < 1000; i++) {
+    if (rollFortuneOutcome(pool, i / 1000, (i % 3) / 3).won) {
+      wins += 1;
+    }
+  }
+  assert.equal(wins, 350);
 });
 
 

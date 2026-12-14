@@ -110,8 +110,6 @@ export interface AdminModalsProps {
   newTrackLink: string;
   setNewTrackLink: (v: string) => void;
   extractingAudio: boolean;
-  hideDefaultTracks: boolean;
-  setHideDefaultTracks: (v: boolean) => void;
   customTracks: CustomTrackRecord[];
   onPickCustomMusicFile: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onSaveNewMusicTrack: (e: React.FormEvent) => void;
@@ -212,8 +210,6 @@ export function AdminModals({
   newTrackLink,
   setNewTrackLink,
   extractingAudio,
-  hideDefaultTracks,
-  setHideDefaultTracks,
   customTracks,
   onPickCustomMusicFile,
   onSaveNewMusicTrack,
@@ -1158,18 +1154,6 @@ export function AdminModals({
                       : '+ Lưu Vào Danh Sách Góc Nhạc'}
                   </button>
                 </form>
-
-                <label className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-black/30 border border-white/10 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={hideDefaultTracks}
-                    onChange={(e) => setHideDefaultTracks(e.target.checked)}
-                    className="w-4 h-4 rounded accent-[#e6be70]"
-                  />
-                  <span className="text-[11px] text-slate-200">
-                    Ẩn 3 bản Cổ Cầm mặc định (chỉ phát nhạc riêng của bạn)
-                  </span>
-                </label>
 
                 <div className="space-y-1.5 max-h-48 overflow-y-auto">
                   {customTracks.length === 0 ? (

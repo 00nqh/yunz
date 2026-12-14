@@ -11,26 +11,24 @@ import type {
 export const SHOWCASE_PAGE_SIZE = 6;
 export const MAX_CONCURRENT_VIDEOS = 3;
 
+export const NEW_CODES_FILTER_TAG = '🌟 Code mới ra lò';
+
 export const FILTER_TAGS: readonly string[] = [
   'Tất cả',
-  '🌟 Mới ra lò',
-  'Múa skill',
-  'Múa text',
-  'Múa ảnh',
-  'Chỉ text',
-  'Velocity',
-  'Coloring',
+  NEW_CODES_FILTER_TAG,
+  'Skill',
+  'Intro',
+  'Màu',
+  'Pj',
   '🔒',
 ];
 
 export const SKILL_SHOP_CATEGORIES: readonly string[] = [
   'Tất cả',
-  'Múa skill',
-  'Múa text',
-  'Múa ảnh',
-  'Chỉ text',
-  'Velocity',
-  'Coloring',
+  'Skill',
+  'Intro',
+  'Màu',
+  'Pj',
 ];
 
 export const SAMPLE_CATEGORIES: readonly string[] = [
@@ -80,21 +78,6 @@ export const INPUT_CODE_STYLES: readonly string[] = [
   'Code trong trang',
 ];
 
-export const MELODY_TRACKS: readonly { name: string; notes: number[] }[] = [
-  {
-    name: 'Thượng Nguyên Thiên Đăng (Cổ Cầm)',
-    notes: [523.25, 587.33, 659.25, 783.99, 880, 783.99, 659.25],
-  },
-  {
-    name: 'Vân Thâm Tĩnh Dạ (Tiêu Cầm)',
-    notes: [392.0, 440.0, 523.25, 587.33, 659.25, 523.25, 440.0],
-  },
-  {
-    name: 'Ngân Điệp Lưu Quang (Tỳ Bà)',
-    notes: [440.0, 523.25, 659.25, 783.99, 659.25, 587.33, 523.25],
-  },
-];
-
 export const DEFAULT_SETTINGS: PavilionSettings = {
   splashTitle: 'Vân Điệp Các',
   splashSubtitle: 'Tàng Ảnh Lưu Quang',
@@ -139,7 +122,7 @@ export const INITIAL_DEMO_SAMPLES: SampleItem[] = [
     id: 'demo_1',
     code: '#S01',
     title: 'Thượng Nguyên Minh Đăng',
-    category: 'Múa skill',
+    category: 'Skill',
     aspect: '9:16',
     duration: 3.2,
     software: 'After Effects • 60fps',
@@ -155,7 +138,7 @@ export const INITIAL_DEMO_SAMPLES: SampleItem[] = [
     id: 'demo_2',
     code: '#S02',
     title: 'Hàn Giang Tuyết Nguyệt',
-    category: 'Velocity',
+    category: 'Intro',
     aspect: '9:16',
     duration: 2.8,
     software: 'After Effects • 60fps',
@@ -171,7 +154,7 @@ export const INITIAL_DEMO_SAMPLES: SampleItem[] = [
     id: 'demo_3',
     code: '#S03',
     title: 'Hồng Tuyến Lưu Âm',
-    category: 'Múa text',
+    category: 'Pj',
     aspect: '9:16',
     duration: 3.5,
     software: 'Alight Motion • 60fps',
@@ -187,7 +170,7 @@ export const INITIAL_DEMO_SAMPLES: SampleItem[] = [
     id: 'demo_4',
     code: '#S04',
     title: 'Liên Hoa Tịnh Thủy',
-    category: 'Múa ảnh',
+    category: 'Skill',
     aspect: '9:16',
     duration: 3.0,
     software: 'After Effects • 60fps',
@@ -203,7 +186,7 @@ export const INITIAL_DEMO_SAMPLES: SampleItem[] = [
     id: 'demo_5',
     code: '#S05',
     title: 'Huyết Điệp Chiêu Dương',
-    category: 'Coloring',
+    category: 'Màu',
     aspect: '9:16',
     duration: 2.6,
     software: 'After Effects • CC',
@@ -219,7 +202,7 @@ export const INITIAL_DEMO_SAMPLES: SampleItem[] = [
     id: 'demo_6',
     code: '#S06',
     title: 'Mật Các Tuyệt Kỹ',
-    category: 'Múa skill',
+    category: 'Skill',
     aspect: '9:16',
     duration: 4.0,
     software: 'After Effects • VIP',

@@ -59,6 +59,29 @@ export function deriveCloudinaryVideoPosterUrl(videoSecureUrl: string): string {
   return withTransform.replace(/\.(mp4|mov|webm|m4v)(\?.*)?$/i, '.jpg');
 }
 
+/**
+ * Derives a mobile-friendly H.264 preview stream (max 480px wide, auto quality)
+ * from a raw Cloudinary video URL so iOS Safari never blows its GPU decoder RAM
+ * trying to decode full 1080p/4K 60fps clips inside small showcase cards.
+ */
+export function deriveCloudinaryOptimizedVideoUrl(
+  videoSecureUrl: string,
+  maxWidth = 480
+): string {
+  const raw = String(videoSecureUrl || '').trim();
+  if (!raw) return '';
+  if (!/^https:\/\/res\.cloudinary\.com\//i.test(raw)) return raw;
+  const marker = '/video/upload/';
+  const idx = raw.indexOf(marker);
+  if (idx === -1) return raw;
+  if (/\.(mp3|m4a|wav|ogg|aac)(\?.*)?$/i.test(raw)) return raw;
+  const after = raw.slice(idx + marker.length);
+  // Skip if already transformed (doesn't start directly with version segment v12345/)
+  if (!/^v\d+\//i.test(after)) return raw;
+  const clampedW = Math.max(240, Math.min(720, Math.floor(maxWidth)));
+  return `${raw.slice(0, idx + marker.length)}c_limit,w_${clampedW},q_auto:good,f_mp4/${after}`;
+}
+
 export function selectLocalSamplesNeedingCloudSync(
   samples: SampleItem[]
 ): SampleItem[] {

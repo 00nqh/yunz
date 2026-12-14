@@ -1,8 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Lock, Volume2, VolumeX } from 'lucide-react';
 import type { SampleScene } from '../types';
+import {
+  deriveCloudinaryOptimizedVideoUrl,
+  deriveCloudinaryVideoPosterUrl,
+} from '../utils/cloudinaryUpload';
 import { loadMediaBlob, safeRevokeObjectUrl } from '../utils/storage';
-import { sharedVideoCoordinator } from '../utils/videoPlaybackManager';
+import {
+  sharedVideoCoordinator,
+  type VideoSlotScope,
+} from '../utils/videoPlaybackManager';
 
 export interface SampleViewportInput {
   id?: string;
@@ -21,6 +28,7 @@ interface CultivationSampleViewportProps {
   idbVideoKey?: string;
   idbThumbKey?: string;
   enableAudio?: boolean;
+  scope?: VideoSlotScope;
 }
 
 export function CultivationSampleViewport({
@@ -30,6 +38,7 @@ export function CultivationSampleViewport({
   idbVideoKey = '',
   idbThumbKey = '',
   enableAudio = false,
+  scope = 'page',
 }: CultivationSampleViewportProps) {
   const slotId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -37,6 +46,11 @@ export function CultivationSampleViewport({
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const externalUrl = videoUrl || sample?.videoUrl || '';
+  const optimizedExternalUrl = externalUrl
+    ? deriveCloudinaryOptimizedVideoUrl(externalUrl, enableAudio ? 640 : 480)
+    : '';
+  const fallbackPosterUrl =
+    sample?.thumbUrl || deriveCloudinaryVideoPosterUrl(externalUrl);
   const resolvedIdbVideoKey =
     idbVideoKey || (sample?.hasIdbVideo && sample?.id ? `video_${sample.id}` : '');
   const resolvedIdbThumbKey =
@@ -48,6 +62,7 @@ export function CultivationSampleViewport({
   const [canPlayVideo, setCanPlayVideo] = useState(
     enableAudio && canRequestPlayback
   );
+  const [useRawFallback, setUseRawFallback] = useState(false);
   const [isAudioMuted, setIsAudioMuted] = useState(!enableAudio);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [activeBlobUrl, setActiveBlobUrl] = useState('');
@@ -56,6 +71,7 @@ export function CultivationSampleViewport({
   useEffect(() => {
     setIsAudioMuted(!enableAudio);
     setAudioBlocked(false);
+    setUseRawFallback(false);
   }, [enableAudio, sample?.id, externalUrl]);
 
   // Observe viewport intersection for both real videos and procedural canvases
@@ -70,9 +86,13 @@ export function CultivationSampleViewport({
     if (!el) return;
 
     if (canRequestPlayback) {
-      sharedVideoCoordinator.register(slotId, (granted) => {
-        setCanPlayVideo(granted);
-      });
+      sharedVideoCoordinator.register(
+        slotId,
+        (granted) => {
+          setCanPlayVideo(granted);
+        },
+        scope
+      );
     } else {
       setCanPlayVideo(false);
     }
@@ -115,12 +135,12 @@ export function CultivationSampleViewport({
       }
       setCanPlayVideo(false);
     };
-  }, [slotId, canRequestPlayback, enableAudio]);
+  }, [slotId, canRequestPlayback, enableAudio, scope]);
 
   // Load lightweight JPEG thumbnail Blob from IndexedDB and revoke on unmount
   useEffect(() => {
     if (!resolvedIdbThumbKey) {
-      setThumbUrl(sample?.thumbUrl || '');
+      setThumbUrl(fallbackPosterUrl);
       return;
     }
     let cancelled = false;
@@ -130,7 +150,7 @@ export function CultivationSampleViewport({
       const blob = await loadMediaBlob(resolvedIdbThumbKey);
       if (cancelled) return;
       if (!blob) {
-        setThumbUrl(sample?.thumbUrl || '');
+        setThumbUrl(fallbackPosterUrl);
         return;
       }
       createdUrl = URL.createObjectURL(blob);
@@ -142,10 +162,10 @@ export function CultivationSampleViewport({
       safeRevokeObjectUrl(createdUrl);
       setThumbUrl('');
     };
-  }, [resolvedIdbThumbKey, sample?.thumbUrl]);
+  }, [resolvedIdbThumbKey, fallbackPosterUrl]);
 
   // Load IndexedDB video Blob ONLY while granted an active playback slot;
-  // immediately revoke ObjectURL when leaving view or exceeding the 3-video cap
+  // immediately revoke ObjectURL when leaving view or exceeding the concurrency cap
   useEffect(() => {
     if (!canPlayVideo || !resolvedIdbVideoKey || externalUrl) {
       setActiveBlobUrl((prev) => {
@@ -172,7 +192,10 @@ export function CultivationSampleViewport({
     };
   }, [canPlayVideo, resolvedIdbVideoKey, externalUrl]);
 
-  const activeVideoSrc = canPlayVideo ? externalUrl || activeBlobUrl : '';
+  const resolvedExternalSrc = useRawFallback
+    ? externalUrl
+    : optimizedExternalUrl || externalUrl;
+  const activeVideoSrc = canPlayVideo ? resolvedExternalSrc || activeBlobUrl : '';
 
   // Explicitly manage Safari video element playback & decoder release
   useEffect(() => {
@@ -401,6 +424,11 @@ export function CultivationSampleViewport({
               muted={enableAudio ? isAudioMuted : true}
               playsInline
               preload={enableAudio ? 'auto' : 'metadata'}
+              onError={() => {
+                if (!useRawFallback && optimizedExternalUrl && optimizedExternalUrl !== externalUrl) {
+                  setUseRawFallback(true);
+                }
+              }}
               onClick={enableAudio ? handleToggleAudio : undefined}
               className={`w-full h-full object-cover ${
                 enableAudio ? 'cursor-pointer' : ''

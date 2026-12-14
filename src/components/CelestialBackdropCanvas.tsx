@@ -6,6 +6,7 @@ interface CelestialBackdropCanvasProps {
   mode: ThemeMode;
   dense?: boolean;
   splashLanterns?: boolean;
+  paused?: boolean;
 }
 
 interface CloudConfig {
@@ -41,22 +42,41 @@ export function CelestialBackdropCanvas({
   mode,
   dense = false,
   splashLanterns = false,
+  paused = false,
 }: CelestialBackdropCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
+    if (paused) return;
     const cvs = canvasRef.current;
     if (!cvs) return;
     const ctx = cvs.getContext('2d');
     if (!ctx) return;
     let rafId: number | null = null;
+    let lastWinW = 0;
+    let lastWinH = 0;
 
-    const resize = () => {
-      cvs.width = window.innerWidth;
-      cvs.height = window.innerHeight;
+    const resize = (force = false) => {
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      // Ignore small height-only jiggles caused by iOS Safari hiding/showing its address bar on scroll
+      if (
+        !force &&
+        nextW < 768 &&
+        Math.abs(nextW - lastWinW) < 2 &&
+        Math.abs(nextH - lastWinH) < 150
+      ) {
+        return;
+      }
+      lastWinW = nextW;
+      lastWinH = nextH;
+      const scale = !splashLanterns && nextW < 768 ? 0.5 : 1;
+      cvs.width = Math.max(1, Math.round(nextW * scale));
+      cvs.height = Math.max(1, Math.round(nextH * scale));
     };
-    resize();
-    window.addEventListener('resize', resize);
+    const handleResize = () => resize(false);
+    resize(true);
+    window.addEventListener('resize', handleResize);
 
     const buildLanternSprite = (
       tier: 'spark' | 'far' | 'mid' | 'near'
@@ -947,19 +967,20 @@ export function CelestialBackdropCanvas({
 
       rafId = requestAnimationFrame(renderSplash);
       return () => {
-        window.removeEventListener('resize', resize);
+        window.removeEventListener('resize', handleResize);
         if (rafId !== null) cancelAnimationFrame(rafId);
       };
     }
 
-    const vw = cvs.width || window.innerWidth;
+    const vw = window.innerWidth;
     const isMobileAmbient = vw < 768;
+    const sizeScale = isMobileAmbient ? 0.5 : 1;
     const count = getBackdropParticleCount(vw, false, dense);
     const particles = Array.from({ length: count }, () => ({
-      x: Math.random() * window.innerWidth,
-      y: Math.random() * window.innerHeight,
-      size: dense ? 5 + Math.random() * 8 : 3 + Math.random() * 6,
-      vy: 0.25 + Math.random() * 0.45,
+      x: Math.random() * cvs.width,
+      y: Math.random() * cvs.height,
+      size: (dense ? 5 + Math.random() * 8 : 3 + Math.random() * 6) * sizeScale,
+      vy: (0.25 + Math.random() * 0.45) * sizeScale,
       phase: Math.random() * Math.PI * 2,
       isButterfly: Math.random() > 0.62,
     }));
@@ -1047,10 +1068,10 @@ export function CelestialBackdropCanvas({
     rafId = requestAnimationFrame(render);
 
     return () => {
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', handleResize);
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [mode, dense, splashLanterns]);
+  }, [mode, dense, splashLanterns, paused]);
 
   return (
     <canvas

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { Download, ExternalLink, Lock, X } from 'lucide-react';
 import {
   INPUT_CODE_STYLES,
@@ -10,7 +11,9 @@ import {
 import {
   DAILY_FORTUNE_LIMIT,
   isShowcaseSample,
+  matchesSampleCategory,
   paginateSamples,
+  type FortuneMissBlessing,
 } from '../utils/logic';
 import type {
   ActiveModalType,
@@ -25,6 +28,10 @@ import type {
   ThemeConfig,
 } from '../types';
 import { CultivationSampleViewport } from './CultivationSampleViewport';
+import {
+  FortuneMissedSlipCard,
+  FortuneShakerScene,
+} from './FortuneShakerScene';
 import { GuideBlocks } from './GuideBlocks';
 
 export interface PublicModalsProps {
@@ -109,8 +116,11 @@ export interface PublicModalsProps {
 
   // Fortune Slip & VIP
   fortuneSample: SampleItem | null;
+  fortuneShaking?: boolean;
+  fortuneMissBlessing?: FortuneMissBlessing | null;
   fortuneLimitReached?: boolean;
   remainingFortuneDraws?: number;
+  onRetryFortuneDraw?: () => void;
   vipInputPin: string;
   setVipInputPin: (v: string) => void;
   onUnlockVipSubmit: (e: React.FormEvent) => void;
@@ -188,8 +198,11 @@ export function PublicModals({
   skillError,
   onMintSkillShopOrder,
   fortuneSample,
+  fortuneShaking = false,
+  fortuneMissBlessing = null,
   fortuneLimitReached = false,
   remainingFortuneDraws = DAILY_FORTUNE_LIMIT,
+  onRetryFortuneDraw,
   vipInputPin,
   setVipInputPin,
   onUnlockVipSubmit,
@@ -207,7 +220,7 @@ export function PublicModals({
         (s) =>
           isShowcaseSample(s) &&
           !isSampleLockedForVisitor(s) &&
-          (skillShopFilter === 'Tất cả' || s.category === skillShopFilter)
+          matchesSampleCategory(s.category, skillShopFilter)
       ),
     [samples, isSampleLockedForVisitor, skillShopFilter]
   );
@@ -303,7 +316,7 @@ export function PublicModals({
                       className="rounded-2xl overflow-hidden border border-white/15 bg-black/40 cursor-pointer text-left"
                     >
                       <div className="w-full aspect-[9/16]">
-                        <CultivationSampleViewport sample={s} />
+                        <CultivationSampleViewport sample={s} scope="modal" />
                       </div>
                       <div className="p-1.5 text-center">
                         <p className="text-[10px] font-bold text-[#fde68a] truncate">
@@ -1097,7 +1110,7 @@ export function PublicModals({
                         }`}
                       >
                         <div className="relative w-full aspect-[9/16] bg-black">
-                          <CultivationSampleViewport sample={s} />
+                          <CultivationSampleViewport sample={s} scope="modal" />
                           <span
                             className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
                               picked
@@ -1238,7 +1251,7 @@ export function PublicModals({
           className="fixed inset-0 z-50 bg-black/85 md:backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
-            className={`rounded-3xl p-5 w-full max-w-sm border text-center space-y-3.5 ${theme.cardBg}`}
+            className={`rounded-3xl p-5 w-full max-w-sm max-h-[88vh] overflow-y-auto border text-center space-y-3.5 ${theme.cardBg}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display-serif text-2xl font-bold text-[#fff7e8]">
@@ -1254,95 +1267,121 @@ export function PublicModals({
               </button>
             </div>
 
-            {fortuneLimitReached && (
-              <div className="rounded-2xl p-3 bg-rose-950/60 border border-rose-400/45 text-xs text-rose-100 space-y-1">
-                <p className="font-bold text-[#fde68a]">
-                  🌙 Đã hết {DAILY_FORTUNE_LIMIT}/{DAILY_FORTUNE_LIMIT} lượt gieo quẻ hôm nay
-                </p>
-                <p className="text-[11px] text-slate-200 leading-relaxed">
-                  Mỗi người có tối đa {DAILY_FORTUNE_LIMIT} lượt gieo quẻ mỗi ngày. Lượt mới sẽ tự động mở lại vào 00:00 ngày mai nhé!
-                </p>
-              </div>
-            )}
-
-            {!fortuneSample ? (
-              !fortuneLimitReached && (
-                <p className="text-xs text-slate-300 py-4">
-                  Hiện Chủ Các chưa mở mẫu Code công khai nào trong ống xăm. Bạn
-                  hãy ghé lại sau hoặc đặt Thĩnh Mẫu nhé!
-                </p>
-              )
+            {fortuneShaking ? (
+              <FortuneShakerScene isJade={theme.emblem === '🪷'} />
             ) : (
-              <div className="space-y-3 text-xs">
-                {fortuneLimitReached ? (
-                  <p className="text-[11px] text-slate-300">
-                    Quẻ gần nhất bạn vừa rút hôm nay:
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-[#fde68a] font-semibold">
-                    {remainingFortuneDraws > 0
-                      ? `✨ Còn ${remainingFortuneDraws}/${DAILY_FORTUNE_LIMIT} lượt gieo quẻ hôm nay`
-                      : `🌙 Đây là lượt gieo cuối cùng hôm nay (0/${DAILY_FORTUNE_LIMIT})`}
-                  </p>
+              <>
+                {fortuneLimitReached && (
+                  <div className="rounded-2xl p-3 bg-rose-950/60 border border-rose-400/45 text-xs text-rose-100 space-y-1">
+                    <p className="font-bold text-[#fde68a]">
+                      🌙 Đã hết {DAILY_FORTUNE_LIMIT}/{DAILY_FORTUNE_LIMIT} lượt gieo quẻ hôm nay
+                    </p>
+                    <p className="text-[11px] text-slate-200 leading-relaxed">
+                      Mỗi người có tối đa {DAILY_FORTUNE_LIMIT} lượt gieo quẻ mỗi ngày. Lượt mới sẽ tự động mở lại vào 00:00 ngày mai nhé!
+                    </p>
+                  </div>
                 )}
-                <div className="w-36 mx-auto aspect-[9/16] rounded-2xl overflow-hidden border border-[#e6be70]/50">
-                  <CultivationSampleViewport sample={fortuneSample} enableAudio />
-                </div>
-                <p className="font-bold text-sm text-[#fde68a]">
-                  {fortuneSample.code} • {fortuneSample.title}
-                </p>
 
-                {(() => {
-                  const externalQrs: QrAsset[] = Array.isArray(
-                    fortuneSample.qrUrls
-                  )
-                    ? fortuneSample.qrUrls.map((url, idx) => ({
-                        url,
-                        name: `${(fortuneSample.code || 'QR').replace('#', '')}_QR_${idx + 1}.png`,
-                      }))
-                    : [];
-                  const localQrs = Array.isArray(qrUrlsMap[fortuneSample.id])
-                    ? qrUrlsMap[fortuneSample.id]
-                    : [];
-                  const combinedQrs =
-                    externalQrs.length > 0 ? externalQrs : localQrs;
-                  return combinedQrs.map((qr, i) => (
-                    <div
-                      key={`${qr.url}_${i}`}
-                      className="rounded-2xl p-3 bg-black/40 border border-white/10 space-y-2"
-                    >
-                      <img
-                        src={qr.url}
-                        alt={qr.name}
-                        className="w-40 h-40 object-contain mx-auto rounded-xl bg-white p-1.5"
-                      />
-                      <a
-                        href={qr.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        download={qr.name}
-                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/10 text-[#fde68a] font-semibold"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Tải Ảnh QR Gốc #{i + 1}</span>
-                      </a>
+                {fortuneSample ? (
+                  <motion.div
+                    data-testid="fortune-won-card"
+                    initial={{ opacity: 0, scale: 0.9, y: 14 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    transition={{ duration: 0.4, ease: 'easeOut' }}
+                    className="space-y-3 text-xs"
+                  >
+                    {fortuneLimitReached ? (
+                      <p className="text-[11px] text-slate-300">
+                        Code gần nhất bạn rút trúng hôm nay:
+                      </p>
+                    ) : (
+                      <div className="space-y-1">
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-[#e6be70]/70 text-[10px] font-bold tracking-widest text-[#fde68a]">
+                          <span>✨</span>
+                          <span>ĐẠI CÁT • TRÚNG CODE</span>
+                          <span>✨</span>
+                        </div>
+                        <p className="text-[11px] text-[#fde68a] font-semibold">
+                          {remainingFortuneDraws > 0
+                            ? `✨ Còn ${remainingFortuneDraws}/${DAILY_FORTUNE_LIMIT} lượt gieo quẻ hôm nay`
+                            : `🌙 Đây là lượt gieo cuối cùng hôm nay (0/${DAILY_FORTUNE_LIMIT})`}
+                        </p>
+                      </div>
+                    )}
+                    <div className="w-36 mx-auto aspect-[9/16] rounded-2xl overflow-hidden border border-[#e6be70]/50">
+                      <CultivationSampleViewport sample={fortuneSample} enableAudio />
                     </div>
-                  ));
-                })()}
+                    <p className="font-bold text-sm text-[#fde68a]">
+                      {fortuneSample.code} • {fortuneSample.title}
+                    </p>
 
-                {fortuneSample.codeType === 'long_drv' &&
-                  fortuneSample.drvUrl && (
-                    <a
-                      href={fortuneSample.drvUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={`w-full py-2.5 rounded-full font-bold inline-flex items-center justify-center gap-1.5 ${theme.primaryBtn}`}
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                      <span>Mở Link DRV Nhận Code</span>
-                    </a>
-                  )}
-              </div>
+                    {(() => {
+                      const externalQrs: QrAsset[] = Array.isArray(
+                        fortuneSample.qrUrls
+                      )
+                        ? fortuneSample.qrUrls.map((url, idx) => ({
+                            url,
+                            name: `${(fortuneSample.code || 'QR').replace('#', '')}_QR_${idx + 1}.png`,
+                          }))
+                        : [];
+                      const localQrs = Array.isArray(qrUrlsMap[fortuneSample.id])
+                        ? qrUrlsMap[fortuneSample.id]
+                        : [];
+                      const combinedQrs =
+                        externalQrs.length > 0 ? externalQrs : localQrs;
+                      return combinedQrs.map((qr, i) => (
+                        <div
+                          key={`${qr.url}_${i}`}
+                          className="rounded-2xl p-3 bg-black/40 border border-white/10 space-y-2"
+                        >
+                          <img
+                            src={qr.url}
+                            alt={qr.name}
+                            className="w-40 h-40 object-contain mx-auto rounded-xl bg-white p-1.5"
+                          />
+                          <a
+                            href={qr.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            download={qr.name}
+                            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/10 text-[#fde68a] font-semibold"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Tải Ảnh QR Gốc #{i + 1}</span>
+                          </a>
+                        </div>
+                      ));
+                    })()}
+
+                    {fortuneSample.codeType === 'long_drv' &&
+                      fortuneSample.drvUrl && (
+                        <a
+                          href={fortuneSample.drvUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`w-full py-2.5 rounded-full font-bold inline-flex items-center justify-center gap-1.5 ${theme.primaryBtn}`}
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                          <span>Mở Link DRV Nhận Code</span>
+                        </a>
+                      )}
+                  </motion.div>
+                ) : fortuneMissBlessing ? (
+                  <FortuneMissedSlipCard
+                    blessing={fortuneMissBlessing}
+                    remainingFortuneDraws={remainingFortuneDraws}
+                    primaryBtnClass={theme.primaryBtn}
+                    onRetry={onRetryFortuneDraw}
+                  />
+                ) : (
+                  !fortuneLimitReached && (
+                    <p className="text-xs text-slate-300 py-4">
+                      Hiện Chủ Các chưa mở mẫu Code công khai nào trong ống xăm. Bạn
+                      hãy ghé lại sau hoặc đặt Thĩnh Mẫu nhé!
+                    </p>
+                  )
+                )}
+              </>
             )}
           </div>
         </div>

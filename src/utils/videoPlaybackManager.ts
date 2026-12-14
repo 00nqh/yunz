@@ -1,38 +1,65 @@
 import { MAX_CONCURRENT_VIDEOS } from '../constants';
 
+export type VideoSlotScope = 'page' | 'modal';
+
 interface VideoSlotEntry {
   id: string;
   order: number;
+  scope: VideoSlotScope;
   visible: boolean;
   ratio: number;
   onChange: (active: boolean) => void;
   active: boolean;
 }
 
+export function getRecommendedConcurrentVideos(viewportWidth?: number): number {
+  if (typeof viewportWidth === 'number' && viewportWidth > 0 && viewportWidth < 768) {
+    // iOS Safari hardware VideoToolBox RAM limit is easily exceeded when 2–3 HD
+    // videos decode simultaneously alongside canvases and modals.
+    return 1;
+  }
+  return MAX_CONCURRENT_VIDEOS;
+}
+
 /**
- * Coordinates visible video viewports so at most `maxConcurrent` (default 3)
- * videos are actively mounted/playing at once, preventing iOS Safari hardware
- * decoder exhaustion and RAM crashes.
+ * Coordinates visible video viewports so at most `maxConcurrent` (1 on mobile,
+ * 3 on desktop) videos are actively mounted/playing at once, and immediately
+ * releases background decoders whenever a modal or Admin studio opens.
  */
 export class VideoPlaybackCoordinator {
-  private readonly maxConcurrent: number;
+  private maxConcurrent: number;
   private entries = new Map<string, VideoSlotEntry>();
   private nextOrder = 1;
   private pageHidden = false;
+  private backgroundSuspended = false;
+  private allSuspended = false;
 
   constructor(maxConcurrent = MAX_CONCURRENT_VIDEOS) {
     this.maxConcurrent = Math.max(1, maxConcurrent);
   }
 
-  register(id: string, onChange: (active: boolean) => void): void {
+  setMaxConcurrent(nextMax: number): void {
+    const safe = Math.max(1, Math.floor(nextMax));
+    if (this.maxConcurrent === safe) return;
+    this.maxConcurrent = safe;
+    this.recompute();
+  }
+
+  register(
+    id: string,
+    onChange: (active: boolean) => void,
+    scope: VideoSlotScope = 'page'
+  ): void {
     if (this.entries.has(id)) {
       const existing = this.entries.get(id)!;
       existing.onChange = onChange;
+      existing.scope = scope;
       return;
     }
     this.entries.set(id, {
       id,
       order: this.nextOrder++,
+      scope,
       visible: false,
       ratio: 0,
       onChange,
@@ -64,6 +91,18 @@ export class VideoPlaybackCoordinator {
     this.recompute();
   }
 
+  setBackgroundSuspended(suspended: boolean): void {
+    if (this.backgroundSuspended === suspended) return;
+    this.backgroundSuspended = suspended;
+    this.recompute();
+  }
+
+  setAllSuspended(suspended: boolean): void {
+    if (this.allSuspended === suspended) return;
+    this.allSuspended = suspended;
+    this.recompute();
+  }
+
   getActiveIds(): string[] {
     const active: string[] = [];
     this.entries.forEach((e) => {
@@ -74,10 +113,17 @@ export class VideoPlaybackCoordinator {
 
   private recompute(): void {
     const allowed = new Set<string>();
-    if (!this.pageHidden) {
+    if (!this.pageHidden && !this.allSuspended) {
       const candidates = Array.from(this.entries.values())
-        .filter((e) => e.visible)
+        .filter((e) => {
+          if (!e.visible) return false;
+          if (this.backgroundSuspended && e.scope === 'page') return false;
+          return true;
+        })
         .sort((a, b) => {
+          if (a.scope !== b.scope) {
+            return a.scope === 'modal' ? -1 : 1;
+          }
           if (Math.abs(b.ratio - a.ratio) > 0.15) {
             return b.ratio - a.ratio;
           }
@@ -105,12 +151,25 @@ export class VideoPlaybackCoordinator {
   }
 }
 
+const initialConcurrency =
+  typeof window !== 'undefined'
+    ? getRecommendedConcurrentVideos(window.innerWidth)
+    : MAX_CONCURRENT_VIDEOS;
+
 export const sharedVideoCoordinator = new VideoPlaybackCoordinator(
-  MAX_CONCURRENT_VIDEOS
+  initialConcurrency
 );
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     sharedVideoCoordinator.setPageHidden(document.hidden);
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', () => {
+    sharedVideoCoordinator.setMaxConcurrent(
+      getRecommendedConcurrentVideos(window.innerWidth)
+    );
   });
 }

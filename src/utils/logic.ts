@@ -241,30 +241,65 @@ export function isShowcaseSample(sample: SampleItem): boolean {
   return mode === 'none' || mode === 'vip_locked';
 }
 
+export function normalizeSampleCategoryForFilter(category: string): string {
+  const clean = String(category || '').trim().toLowerCase();
+  if (clean === 'múa skill') return 'skill';
+  if (clean === 'coloring') return 'màu';
+  return clean;
+}
+
+export function isShowcaseCodeSample(sample: SampleItem): boolean {
+  if (!isShowcaseSample(sample)) return false;
+  return normalizeSampleCategoryForFilter(sample.category) === 'code';
+}
+
+export function matchesSampleCategory(
+  sampleCategory: string,
+  filterCategory: string
+): boolean {
+  if (filterCategory === 'Tất cả') return true;
+  return (
+    normalizeSampleCategoryForFilter(sampleCategory) ===
+    normalizeSampleCategoryForFilter(filterCategory)
+  );
+}
+
+export const NEW_CODES_MAX_ITEMS = 6;
+
 export function filterSamples(
   samples: SampleItem[],
   activeTag: string,
   searchQuery: string
 ): SampleItem[] {
   const q = searchQuery.trim().toLowerCase();
+  const isNewCodesFilter =
+    activeTag === '🌟 Code mới ra lò' || activeTag === '🌟 Mới ra lò';
+
+  const matchesQuery = (s: SampleItem) => {
+    if (!q) return true;
+    const hay =
+      `${s.code} ${s.title} ${s.category} ${s.software} ${s.desc}`.toLowerCase();
+    return hay.includes(q);
+  };
+
+  if (isNewCodesFilter) {
+    const topNewItems = samples
+      .filter((s) => isShowcaseSample(s) && (s.isNew || isShowcaseCodeSample(s)))
+      .slice(0, NEW_CODES_MAX_ITEMS);
+    return topNewItems.filter(matchesQuery);
+  }
+
   return samples.filter((s) => {
     if (!isShowcaseSample(s)) return false;
-    if (activeTag === '🌟 Mới ra lò' && !s.isNew) return false;
     if (activeTag === '🔒' && !s.locked) return false;
     if (
       activeTag !== 'Tất cả' &&
-      activeTag !== '🌟 Mới ra lò' &&
       activeTag !== '🔒' &&
-      s.category !== activeTag
+      !matchesSampleCategory(s.category, activeTag)
     ) {
       return false;
     }
-    if (q) {
-      const hay =
-        `${s.code} ${s.title} ${s.category} ${s.software} ${s.desc}`.toLowerCase();
-      return hay.includes(q);
-    }
-    return true;
+    return matchesQuery(s);
   });
 }
 
@@ -437,11 +472,81 @@ export function getNextSampleCode(samples: SampleItem[]): string {
 }
 
 export const DAILY_FORTUNE_LIMIT = 2;
+export const FORTUNE_WIN_PROBABILITY = 0.35;
 
 export interface FortuneDailyState {
   dateKey: string;
   count: number;
   lastSampleId?: string;
+}
+
+export interface FortuneMissBlessing {
+  title: string;
+  seal: string;
+  verse: string;
+  tip: string;
+}
+
+export const FORTUNE_MISS_BLESSINGS: readonly FortuneMissBlessing[] = [
+  {
+    title: 'Quẻ Vân Du — Chưa Hữu Duyên',
+    seal: 'BÌNH AN',
+    verse: '“Mây nhẹ lướt qua thềm ngọc các, duyên lành còn đợi một làn hương.”',
+    tip: 'Lần gieo này chưa rơi ra code — chúc đạo hữu lượt sau Đại Cát nhé!',
+  },
+  {
+    title: 'Quẻ Minh Nguyệt — Tĩnh Tâm',
+    seal: 'TĨNH TÂM',
+    verse: '“Trăng sáng soi gương hồ lặng sóng, giữ lòng thong thả ắt gặp duyên.”',
+    tip: 'Code lần này vẫn còn ẩn trong ống xăm, thử lại vận may ở lượt kế nhé!',
+  },
+  {
+    title: 'Quẻ Thanh Phong — Đợi Duyên',
+    seal: 'HỮU DUYÊN',
+    verse: '“Gió mát đưa hương hoa điệp trắng, kỳ ngộ còn chờ lúc nở hoa.”',
+    tip: 'Chưa trúng code lần này, đạo hữu có thể thử lại hoặc ghé Tàng Ảnh chọn mẫu!',
+  },
+  {
+    title: 'Quẻ Lưu Quang — Tiểu Cát',
+    seal: 'TIỂU CÁT',
+    verse: '“Một thoáng lưu quang chưa kịp nắm, ngàn đèn phía trước vẫn lung linh.”',
+    tip: 'Tiếc quá, lần lắc này chưa ra code — hẹn đạo hữu may mắn hơn nhé!',
+  },
+  {
+    title: 'Quẻ Hoa Điệp — An Nhiên',
+    seal: 'AN NHIÊN',
+    verse: '“Ngân điệp lượn quanh rèm trúc biếc, hôm nay thưởng cảnh mai đón lộc.”',
+    tip: 'Ống xăm rơi ra quẻ bình an — chúc đạo hữu lượt gieo sau hữu duyên trúng code nhé!',
+  },
+];
+
+export type FortuneRollOutcome =
+  | { won: true; sample: SampleItem }
+  | { won: false; blessing: FortuneMissBlessing };
+
+/**
+ * Rolls a fortune draw with an exact `winRate` chance (default 35%) of dropping a code.
+ * Pure & deterministic when `winRoll` and `pickRoll` (in [0, 1)) are supplied for testing.
+ */
+export function rollFortuneOutcome(
+  pool: SampleItem[],
+  winRoll = Math.random(),
+  pickRoll = Math.random(),
+  winRate = FORTUNE_WIN_PROBABILITY
+): FortuneRollOutcome {
+  const safePick = Math.min(0.999999, Math.max(0, Number(pickRoll) || 0));
+  if (pool.length === 0 || winRoll >= winRate) {
+    const blessingIdx = Math.floor(safePick * FORTUNE_MISS_BLESSINGS.length);
+    return {
+      won: false,
+      blessing: FORTUNE_MISS_BLESSINGS[blessingIdx] || FORTUNE_MISS_BLESSINGS[0],
+    };
+  }
+  const sampleIdx = Math.floor(safePick * pool.length);
+  return {
+    won: true,
+    sample: pool[sampleIdx] || pool[0],
+  };
 }
 
 export function getLocalDateKey(date: Date = new Date()): string {
@@ -475,17 +580,18 @@ export function consumeFortuneDraw(
   remaining: number;
 } {
   const safeMax = Math.max(1, Math.floor(maxPerDay));
-  const used =
-    state && state.dateKey === todayKey
-      ? Math.max(0, Math.floor(Number(state.count) || 0))
-      : 0;
+  const sameDay = Boolean(state && state.dateKey === todayKey);
+  const used = sameDay
+    ? Math.max(0, Math.floor(Number(state?.count) || 0))
+    : 0;
+  const prevTodaySampleId = sameDay ? state?.lastSampleId : undefined;
   if (used >= safeMax) {
     return {
       allowed: false,
       nextState: {
         dateKey: todayKey,
         count: used,
-        lastSampleId: state?.lastSampleId,
+        lastSampleId: prevTodaySampleId,
       },
       remaining: 0,
     };
@@ -496,7 +602,7 @@ export function consumeFortuneDraw(
     nextState: {
       dateKey: todayKey,
       count: nextCount,
-      lastSampleId: sampleId || state?.lastSampleId,
+      lastSampleId: sampleId || prevTodaySampleId,
     },
     remaining: Math.max(0, safeMax - nextCount),
   };

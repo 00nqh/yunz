@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   MAX_CLOUDINARY_FREE_BYTES,
   buildCloudinaryUploadUrl,
+  deriveCloudinaryOptimizedVideoUrl,
   deriveCloudinaryVideoPosterUrl,
   formatCloudinaryErrorMessage,
   inferUploadFileExtension,
@@ -66,6 +67,34 @@ describe('cloudinaryUpload pure helpers', () => {
     assert.equal(
       deriveCloudinaryVideoPosterUrl('https://files.catbox.moe/abc.mp4'),
       ''
+    );
+  });
+
+  it('derives lightweight H.264 preview URLs for Cloudinary raw videos and preserves audio/external URLs', () => {
+    assert.equal(
+      deriveCloudinaryOptimizedVideoUrl(
+        'https://res.cloudinary.com/demo/video/upload/v1700000000/vdc/clip.mp4',
+        480
+      ),
+      'https://res.cloudinary.com/demo/video/upload/c_limit,w_480,q_auto:good,f_mp4/v1700000000/vdc/clip.mp4'
+    );
+    // Already transformed URL is left untouched
+    assert.equal(
+      deriveCloudinaryOptimizedVideoUrl(
+        'https://res.cloudinary.com/demo/video/upload/q_auto/v1700000000/vdc/clip.mp4'
+      ),
+      'https://res.cloudinary.com/demo/video/upload/q_auto/v1700000000/vdc/clip.mp4'
+    );
+    // Audio files and external URLs remain unchanged
+    assert.equal(
+      deriveCloudinaryOptimizedVideoUrl(
+        'https://res.cloudinary.com/demo/video/upload/v1700000000/vdc/song.mp3'
+      ),
+      'https://res.cloudinary.com/demo/video/upload/v1700000000/vdc/song.mp3'
+    );
+    assert.equal(
+      deriveCloudinaryOptimizedVideoUrl('https://files.catbox.moe/abc.mp4'),
+      'https://files.catbox.moe/abc.mp4'
     );
   });
 
