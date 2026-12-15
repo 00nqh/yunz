@@ -13,6 +13,7 @@ import {
   getBankDisplayName,
   getUnpricedSamples,
   isBankPaymentConfigured,
+  isZaloPayTransferPayload,
   sanitizeBankAccountNo,
   sanitizeBankCode,
 } from './payment';
@@ -115,7 +116,43 @@ test('extractPaymentCodeFromContent parses VDC codes from messy Vietnamese bank 
   assert.equal(extractPaymentCodeFromContent('chuyen tien an trua'), '');
 });
 
-test('evaluateSepayWebhookMatch blocks outgoing transfers, replays, unpriced samples, missing +10k Privacy fee, underpayments, and client price tampering', () => {
+test('isZaloPayTransferPayload detects ZALOPAY, Zalo Pay, ZLP, and ZION markers while ignoring VDC payment codes', () => {
+  assert.equal(
+    isZaloPayTransferPayload({ content: 'MBVCB.123.ZALOPAY.VDC7K9M2XA CT tu 0909' }),
+    true
+  );
+  assert.equal(
+    isZaloPayTransferPayload({ description: 'NHAN TIEN TU ZALO PAY VDC7K9M2XA' }),
+    true
+  );
+  assert.equal(
+    isZaloPayTransferPayload({ content: 'IBFT ZION VDC7K9M2XA CT TU CTY CP ZION' }),
+    true
+  );
+  assert.equal(
+    isZaloPayTransferPayload({ description: 'NAPAS247 ZLP VDC7K9M2XA' }),
+    true
+  );
+  // Random payment code containing ZLP inside VDC... must NEVER false-positive
+  assert.equal(
+    isZaloPayTransferPayload({
+      content: 'MBVCB.889911.VDCZLP2345.CT tu 0123456789 NGUYEN VAN A',
+      gateway: 'MBBank',
+    }),
+    false
+  );
+  // Normal bank transfers (VCB, Techcombank, ACB, MoMo, etc.) are not flagged as ZaloPay
+  assert.equal(
+    isZaloPayTransferPayload({
+      content: 'NGUYEN VAN A chuyen khoan VDC7K9M2XA',
+      description: 'FT26123456789 MBVCB',
+      gateway: 'MBBank',
+    }),
+    false
+  );
+});
+
+test('evaluateSepayWebhookMatch blocks ZaloPay transfers, outgoing transfers, replays, unpriced samples, missing +10k Privacy fee, underpayments, and client price tampering', () => {
   // Valid incoming transfer matching exact sum of each skill's price + mandatory 10k Privacy fee (8k + 15k + 10k = 33,000đ)
   const okRes = evaluateSepayWebhookMatch({
     transferType: 'in',
@@ -127,6 +164,32 @@ test('evaluateSepayWebhookMatch blocks outgoing transfers, replays, unpriced sam
   assert.equal(okRes.shouldFulfill, true);
   assert.equal(okRes.reason, 'ok');
   assert.equal(okRes.expectedAmountVnd, 33000);
+
+  // Incoming transfer from ZaloPay (even with exact amount) MUST NOT unlock code -> zalopay_prohibited
+  const zaloRes = evaluateSepayWebhookMatch({
+    transferType: 'in',
+    transferAmount: 33000,
+    sessionStatus: 'pending',
+    sessionAmountVnd: 33000,
+    authoritativeSamplePricesK: [8, 15],
+    transferFields: {
+      content: 'ZALOPAY VDC7K9M2XA',
+      description: 'CT TU ZION ZLP',
+    },
+  });
+  assert.equal(zaloRes.shouldFulfill, false);
+  assert.equal(zaloRes.reason, 'zalopay_prohibited');
+
+  // Already rejected ZaloPay session must not re-process
+  const alreadyRejectedZaloRes = evaluateSepayWebhookMatch({
+    transferType: 'in',
+    transferAmount: 33000,
+    sessionStatus: 'rejected_zalopay',
+    sessionAmountVnd: 33000,
+    authoritativeSamplePricesK: [8, 15],
+  });
+  assert.equal(alreadyRejectedZaloRes.shouldFulfill, false);
+  assert.equal(alreadyRejectedZaloRes.reason, 'already_processed');
 
   // Paying only skill sum without mandatory +10k Privacy fee (23,000đ instead of 33,000đ) -> REJECTED!
   const missingPrivacyRes = evaluateSepayWebhookMatch({

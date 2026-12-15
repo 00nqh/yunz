@@ -121,12 +121,14 @@ test('isValidTiktokAccountUrl and composeJadeOrderIdea validate TikTok links and
   );
 });
 
-test('validateJadeOrder enforces @username, TikTok account URL, music link, conditional +10k Privacy fee, and seal agreement', () => {
+test('validateJadeOrder enforces @username, TikTok account URL, payerTransferInfo (no ZaloPay), music link, conditional +10k Privacy fee, and seal agreement', () => {
   const validTiktok = 'https://www.tiktok.com/@vandiep';
+  const validTransfer = 'MB Bank - NGUYEN VAN A';
   assert.ok(
     validateJadeOrder({
       clientName: '',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       musicIdea: 'https://music.example',
       needPrivacy: true,
       agreedRules: true,
@@ -136,6 +138,7 @@ test('validateJadeOrder enforces @username, TikTok account URL, music link, cond
     validateJadeOrder({
       clientName: 'Vân không có a còng',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       musicIdea: 'https://music.example',
       needPrivacy: true,
       agreedRules: true,
@@ -147,6 +150,7 @@ test('validateJadeOrder enforces @username, TikTok account URL, music link, cond
       serviceId: 'edit_req',
       clientName: 'Vân / @vandiep',
       clientContact: 'Tik @vandiep',
+      payerTransferInfo: validTransfer,
       musicIdea: 'https://music.example',
       needPrivacy: false,
       agreedRules: true,
@@ -157,6 +161,30 @@ test('validateJadeOrder enforces @username, TikTok account URL, music link, cond
       serviceId: 'edit_req',
       clientName: 'Vân / @vandiep',
       clientContact: 'https://facebook.com/vandiep',
+      payerTransferInfo: validTransfer,
+      musicIdea: 'https://music.example',
+      needPrivacy: false,
+      agreedRules: true,
+    })
+  );
+  // Missing payerTransferInfo or ZaloPay mention must fail
+  assert.ok(
+    validateJadeOrder({
+      serviceId: 'edit_req',
+      clientName: 'Vân / @vandiep',
+      clientContact: validTiktok,
+      payerTransferInfo: '',
+      musicIdea: 'https://music.example',
+      needPrivacy: false,
+      agreedRules: true,
+    })
+  );
+  assert.ok(
+    validateJadeOrder({
+      serviceId: 'edit_req',
+      clientName: 'Vân / @vandiep',
+      clientContact: validTiktok,
+      payerTransferInfo: 'ZaloPay - NGUYEN VAN A',
       musicIdea: 'https://music.example',
       needPrivacy: false,
       agreedRules: true,
@@ -168,6 +196,7 @@ test('validateJadeOrder enforces @username, TikTok account URL, music link, cond
       serviceId: 'remake_skill',
       clientName: 'Vân / @vandiep',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       musicIdea: 'https://music.example',
       needPrivacy: false,
       agreedRules: true,
@@ -178,6 +207,7 @@ test('validateJadeOrder enforces @username, TikTok account URL, music link, cond
       serviceId: 'edit_req',
       clientName: 'Vân / @vandiep',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       musicIdea: 'https://music.example',
       needPrivacy: false,
       agreedRules: true,
@@ -189,6 +219,7 @@ test('validateJadeOrder enforces @username, TikTok account URL, music link, cond
       serviceId: 'input_code',
       clientName: 'Vân / @vandiep',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       musicIdea: 'https://music.example',
       needPrivacy: false,
       agreedRules: true,
@@ -200,6 +231,7 @@ test('validateJadeOrder enforces @username, TikTok account URL, music link, cond
       serviceId: 'remake_skill',
       clientName: 'Vân / @vandiep',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       musicIdea: 'https://music.example',
       needPrivacy: true,
       agreedRules: false,
@@ -210,6 +242,7 @@ test('validateJadeOrder enforces @username, TikTok account URL, music link, cond
       serviceId: 'remake_skill',
       clientName: 'Vân / @vandiep',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       musicIdea: 'https://music.example',
       needPrivacy: true,
       agreedRules: true,
@@ -218,13 +251,15 @@ test('validateJadeOrder enforces @username, TikTok account URL, music link, cond
   );
 });
 
-test('validateSkillShopOrder requires >= 1 skill, @username, TikTok account URL, mandatory +10k Privacy fee, and seal', () => {
+test('validateSkillShopOrder requires >= 1 skill, @username, TikTok account URL, payerTransferInfo (no ZaloPay), mandatory +10k Privacy fee, and seal', () => {
   const validTiktok = 'https://www.tiktok.com/@linh';
+  const validTransfer = 'VCB - TRAN THI LINH';
   assert.ok(
     validateSkillShopOrder({
       selectedCount: 0,
       clientName: '@a',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       needPrivacy: true,
       agreedRules: true,
     })
@@ -235,6 +270,28 @@ test('validateSkillShopOrder requires >= 1 skill, @username, TikTok account URL,
       selectedCount: 2,
       clientName: 'Linh @linh',
       clientContact: 'Dis linh#1',
+      payerTransferInfo: validTransfer,
+      needPrivacy: true,
+      agreedRules: true,
+    })
+  );
+  // Missing payerTransferInfo or ZaloPay mention must fail
+  assert.ok(
+    validateSkillShopOrder({
+      selectedCount: 2,
+      clientName: 'Linh @linh',
+      clientContact: validTiktok,
+      payerTransferInfo: '   ',
+      needPrivacy: true,
+      agreedRules: true,
+    })
+  );
+  assert.ok(
+    validateSkillShopOrder({
+      selectedCount: 2,
+      clientName: 'Linh @linh',
+      clientContact: validTiktok,
+      payerTransferInfo: 'Zalo Pay - Linh',
       needPrivacy: true,
       agreedRules: true,
     })
@@ -245,6 +302,7 @@ test('validateSkillShopOrder requires >= 1 skill, @username, TikTok account URL,
       selectedCount: 2,
       clientName: 'Linh @linh',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       needPrivacy: false,
       agreedRules: true,
     })
@@ -254,6 +312,7 @@ test('validateSkillShopOrder requires >= 1 skill, @username, TikTok account URL,
       selectedCount: 2,
       clientName: 'Linh @linh',
       clientContact: validTiktok,
+      payerTransferInfo: validTransfer,
       needPrivacy: true,
       agreedRules: true,
     }),

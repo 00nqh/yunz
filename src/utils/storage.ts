@@ -323,15 +323,15 @@ export function downloadOrderTicketPng(
   ctx.fillText(`Thời khắc khắc ấn: ${mintedTicket.date}`, cvs.width / 2, 182);
 
   ctx.textAlign = 'left';
-  let y = 248;
+  let y = 240;
   const drawRow = (label: string, val: string, highlight = false) => {
     ctx.fillStyle = '#bfa88e';
     ctx.font = '18px sans-serif';
     ctx.fillText(label, 72, y);
     ctx.fillStyle = highlight ? '#fde68a' : '#ffffff';
-    ctx.font = 'bold 21px sans-serif';
+    ctx.font = 'bold 20px sans-serif';
     ctx.fillText(String(val), 285, y);
-    y += 52;
+    y += 46;
   };
 
   drawRow('Tên / @username:', mintedTicket.client);
@@ -340,6 +340,13 @@ export function downloadOrderTicketPng(
       ? `${mintedTicket.contact.slice(0, 35)}…`
       : mintedTicket.contact;
   drawRow('Liên kết TikTok:', displayContact, true);
+  if (mintedTicket.payerTransferInfo) {
+    const displayTransfer =
+      mintedTicket.payerTransferInfo.length > 36
+        ? `${mintedTicket.payerTransferInfo.slice(0, 35)}…`
+        : mintedTicket.payerTransferInfo;
+    drawRow('Thông tin CK:', displayTransfer, true);
+  }
   drawRow('Hạng mục:', `${mintedTicket.serviceName} (x${mintedTicket.qty})`);
   drawRow('Hình thức dựng:', `${mintedTicket.vibe} • Khung ${mintedTicket.aspect}`);
   drawRow(

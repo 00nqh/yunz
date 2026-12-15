@@ -9,7 +9,9 @@
    - Sample likes may only update `['likes', 'updatedAt']` by exactly `+1` or `-1` (never below `0`).
    - Poll votes may only update `['leftVotes', 'rightVotes', 'updatedAt']` incrementing exactly ONE side by `+1`.
    - Terminal order states (`completed` or `cancelled`) cannot be modified by non-admins.
-6. **Path ID Hardening**: Every single-document path variable (`sampleId`, `pollId`, `noteId`, `orderId`, `trackId`, `uid`) must satisfy `isValidId()` (`^[a-zA-Z0-9_\-]+$`, `<= 128` chars), and document `id` fields must match their path variable.
+6. **Path ID Hardening**: Every single-document path variable (`sampleId`, `pollId`, `noteId`, `orderId`, `trackId`, `uid`, `sessionId`) must satisfy `isValidId()` (`^[a-zA-Z0-9_\-]+$`, `<= 128` chars), and document `id` fields must match their path variable.
+7. **ZaloPay Rejection Invariant**: `/paymentSessions/{sessionId}` allows `status in ['pending', 'paid', 'expired', 'rejected_zalopay']`, and strictly enforces `(data.status != 'rejected_zalopay' || data.deliveredItems.size() == 0)` so rejected ZaloPay transfers never contain unlocked codes.
+8. **Order Transfer Info Integrity**: Every new `/orders/{orderId}` creation must declare non-empty `payerTransferInfo` (`1..200` chars), while server-verified bank receipt fields (`paidAmountVnd`, `transferDate`, `transferGateway`, `transferContent`, `transferDescription`, `transferRef`, `transferMethod`) must be zero/empty on create and may only be updated by `isAdmin()` (or trusted Service Account webhook worker).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must All Return PERMISSION_DENIED)
 1. **Unverified Admin Email Spoof**: Auth token has `email: "zanavalueteam@gmail.com"`, `email_verified: false` attempting to create `/samples/s1`.

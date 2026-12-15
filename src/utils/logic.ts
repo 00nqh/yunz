@@ -217,10 +217,17 @@ export function composeJadeOrderIdea(
   return `Link nhạc: ${cleanMusic}\nGhi chú: ${cleanNote}`;
 }
 
+export function containsZaloPayMention(raw: string): boolean {
+  const clean = String(raw || '').trim();
+  if (!clean) return false;
+  return /(?:zalopay|zalo[\s._-]*pay|\bzlp\b)/i.test(clean);
+}
+
 export interface JadeOrderValidationInput {
   serviceId?: OrderServiceId;
   clientName: string;
   clientContact: string;
+  payerTransferInfo?: string;
   musicIdea: string;
   needPrivacy: boolean;
   agreedRules: boolean;
@@ -231,6 +238,7 @@ export function validateJadeOrder(
 ): string | null {
   const cleanName = input.clientName.trim();
   const cleanContact = input.clientContact.trim();
+  const cleanPayerTransfer = String(input.payerTransferInfo || '').trim();
   const cleanIdea = input.musicIdea.trim();
 
   if (!cleanName || !/@\S+/.test(cleanName)) {
@@ -238,6 +246,12 @@ export function validateJadeOrder(
   }
   if (!cleanContact || !isValidTiktokAccountUrl(cleanContact)) {
     return '⚠️ Mục Liên kết tài khoản TikTok * bắt buộc phải có dạng liên kết TikTok (ví dụ: https://www.tiktok.com/@username)!';
+  }
+  if (!cleanPayerTransfer) {
+    return '⚠️ Vui lòng điền Thông tin chuyển khoản * (Ngân hàng / MoMo & Tên chủ TK) để lưu vào đơn!';
+  }
+  if (containsZaloPayMention(cleanPayerTransfer)) {
+    return '🚫 Không chấp nhận chuyển khoản bằng ZaloPay! Vui lòng dùng App Ngân Hàng hoặc MoMo.';
   }
   if (!cleanIdea) {
     return '⚠️ Vui lòng dán link nhạc ở mục Dán link nhạc *!';
@@ -258,6 +272,7 @@ export interface SkillShopValidationInput {
   selectedCount: number;
   clientName: string;
   clientContact: string;
+  payerTransferInfo?: string;
   needPrivacy: boolean;
   agreedRules: boolean;
 }
@@ -270,11 +285,18 @@ export function validateSkillShopOrder(
   }
   const cleanName = input.clientName.trim();
   const cleanContact = input.clientContact.trim();
+  const cleanPayerTransfer = String(input.payerTransferInfo || '').trim();
   if (!cleanName || !/@\S+/.test(cleanName)) {
     return '⚠️ Mục Tên / @username * bắt buộc phải điền kèm @username (VD: Vân / @vandiep)!';
   }
   if (!cleanContact || !isValidTiktokAccountUrl(cleanContact)) {
     return '⚠️ Dòng thứ 2 bắt buộc phải dán đúng liên kết tài khoản TikTok (ví dụ: https://www.tiktok.com/@username)!';
+  }
+  if (!cleanPayerTransfer) {
+    return '⚠️ Vui lòng điền Thông tin chuyển khoản * (Ngân hàng / MoMo & Tên chủ TK) để lưu vào đơn!';
+  }
+  if (containsZaloPayMention(cleanPayerTransfer)) {
+    return '🚫 Không chấp nhận chuyển khoản bằng ZaloPay! Vui lòng dùng App Ngân Hàng hoặc MoMo.';
   }
   if (!input.needPrivacy) {
     return '⚠️ Bắt buộc phải tích chọn mục "+Phí Privacy chống leak (+10k)" trước khi thanh toán!';

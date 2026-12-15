@@ -306,6 +306,7 @@ export default function App() {
   const [skillShopFilter, setSkillShopFilter] = useState('Tất cả');
   const [skillClientName, setSkillClientName] = useState('');
   const [skillClientContact, setSkillClientContact] = useState('');
+  const [skillPayerTransferInfo, setSkillPayerTransferInfo] = useState('');
   const [skillClientNote, setSkillClientNote] = useState('');
   const [skillNeedPrivacy, setSkillNeedPrivacy] = useState(false);
   const [skillAgreedRules, setSkillAgreedRules] = useState(false);
@@ -320,6 +321,7 @@ export default function App() {
   const [orderCodes, setOrderCodes] = useState<string[]>([]);
   const [orderClientName, setOrderClientName] = useState('');
   const [orderClientContact, setOrderClientContact] = useState('');
+  const [orderPayerTransferInfo, setOrderPayerTransferInfo] = useState('');
   const [orderMusicIdea, setOrderMusicIdea] = useState('');
   const [orderExtraNote, setOrderExtraNote] = useState('');
   const [orderNeedPrivacy, setOrderNeedPrivacy] = useState(false);
@@ -841,6 +843,8 @@ export default function App() {
               date: String(d.date || ''),
               client: String(d.client || ''),
               contact: String(d.contact || ''),
+              payerTransferInfo:
+                typeof d.payerTransferInfo === 'string' ? d.payerTransferInfo : '',
               serviceName: String(d.serviceName || ''),
               qty: Number(d.qty) || 1,
               vibe: String(d.vibe || ''),
@@ -860,6 +864,22 @@ export default function App() {
               sampleIds: Array.isArray(d.sampleIds)
                 ? d.sampleIds.filter((s): s is string => typeof s === 'string')
                 : [],
+              paidAmountVnd:
+                typeof d.paidAmountVnd === 'number' ? d.paidAmountVnd : 0,
+              transferDate:
+                typeof d.transferDate === 'string' ? d.transferDate : '',
+              transferGateway:
+                typeof d.transferGateway === 'string' ? d.transferGateway : '',
+              transferContent:
+                typeof d.transferContent === 'string' ? d.transferContent : '',
+              transferDescription:
+                typeof d.transferDescription === 'string'
+                  ? d.transferDescription
+                  : '',
+              transferRef:
+                typeof d.transferRef === 'string' ? d.transferRef : '',
+              transferMethod:
+                typeof d.transferMethod === 'string' ? d.transferMethod : '',
               createdAtMs: timestampToMs(d.createdAt),
             };
           })
@@ -900,6 +920,9 @@ export default function App() {
     };
   }, [authReady, isOwnerUnlocked]);
 
+  const savedPaymentReceiptsRef = useRef(savedPaymentReceipts);
+  savedPaymentReceiptsRef.current = savedPaymentReceipts;
+
   // Persist buyer's saved VietQR payment receipts locally so they can re-open paid codes anytime
   useEffect(() => {
     safeSetStorage('vdc_saved_payment_receipts_v1', savedPaymentReceipts.slice(0, 20));
@@ -920,7 +943,26 @@ export default function App() {
       (snap) => {
         setLoadingPaymentSession(false);
         if (!snap.exists()) {
-          setActivePaymentSession(null);
+          const localRec = savedPaymentReceiptsRef.current.find(
+            (r) => r.sessionId === activePaymentSessionId
+          );
+          if (localRec && localRec.status === 'rejected_zalopay') {
+            setActivePaymentSession({
+              id: localRec.sessionId,
+              orderId: '',
+              ticketId: localRec.ticketId,
+              paymentCode: localRec.paymentCode,
+              amountVnd: localRec.amountVnd,
+              paidAmountVnd: localRec.amountVnd,
+              status: 'rejected_zalopay',
+              sampleIds: [],
+              itemLabels: localRec.itemLabels,
+              sepayTxId: '',
+              deliveredItems: [],
+            });
+          } else {
+            setActivePaymentSession(null);
+          }
           return;
         }
         const d = snap.data();
@@ -939,6 +981,7 @@ export default function App() {
           };
         });
 
+        const parsedStatus = (d.status || 'pending') as PaymentSession['status'];
         const parsed: PaymentSession = {
           id: snap.id,
           orderId: String(d.orderId || ''),
@@ -946,7 +989,7 @@ export default function App() {
           paymentCode: String(d.paymentCode || ''),
           amountVnd: Number(d.amountVnd) || 0,
           paidAmountVnd: Number(d.paidAmountVnd) || 0,
-          status: (d.status || 'pending') as PaymentSession['status'],
+          status: parsedStatus,
           sampleIds: Array.isArray(d.sampleIds)
             ? d.sampleIds.filter((s): s is string => typeof s === 'string')
             : [],
@@ -954,7 +997,7 @@ export default function App() {
             ? d.itemLabels.filter((s): s is string => typeof s === 'string')
             : [],
           sepayTxId: String(d.sepayTxId || ''),
-          deliveredItems,
+          deliveredItems: parsedStatus === 'rejected_zalopay' ? [] : deliveredItems,
           createdAtMs: timestampToMs(d.createdAt),
           updatedAtMs: timestampToMs(d.updatedAt),
         };
@@ -964,6 +1007,11 @@ export default function App() {
           parsed.status === 'paid'
         ) {
           triggerToast('🎉 Thanh toán thành công! Toàn bộ Code đã tự động mở khoá!');
+        } else if (
+          prevPaymentStatusRef.current === 'pending' &&
+          parsed.status === 'rejected_zalopay'
+        ) {
+          triggerToast('🚫 Bạn đã dùng ZaloPay! Nên sẽ không có code.');
         }
         prevPaymentStatusRef.current = parsed.status;
         setActivePaymentSession(parsed);
@@ -1634,6 +1682,7 @@ export default function App() {
       selectedCount: selectedSkillObjects.length,
       clientName: skillClientName,
       clientContact: skillClientContact,
+      payerTransferInfo: skillPayerTransferInfo,
       needPrivacy: skillNeedPrivacy,
       agreedRules: skillAgreedRules,
     });
@@ -1649,6 +1698,7 @@ export default function App() {
       date: new Date().toLocaleString('vi-VN'),
       client: skillClientName.trim(),
       contact: skillClientContact.trim(),
+      payerTransferInfo: skillPayerTransferInfo.trim(),
       serviceName: 'Mua Skill Trưng Bày',
       qty: selectedSkillObjects.length,
       vibe: 'Mỗi loại x1',
@@ -1679,11 +1729,11 @@ export default function App() {
 
   useEffect(() => {
     setOrderError('');
-  }, [orderService, orderNeedPrivacy, orderAgreedRules]);
+  }, [orderService, orderNeedPrivacy, orderAgreedRules, orderPayerTransferInfo]);
 
   useEffect(() => {
     setSkillError('');
-  }, [skillNeedPrivacy, skillAgreedRules, selectedSkillIds]);
+  }, [skillNeedPrivacy, skillAgreedRules, selectedSkillIds, skillPayerTransferInfo]);
 
   const currentEstimate = useMemo(
     () => calculateOrderEstimate(orderService, orderQty, effectiveOrderPrivacy),
@@ -1703,6 +1753,7 @@ export default function App() {
       serviceId: orderService,
       clientName: orderClientName,
       clientContact: orderClientContact,
+      payerTransferInfo: orderPayerTransferInfo,
       musicIdea: orderMusicIdea,
       needPrivacy: effectiveOrderPrivacy,
       agreedRules: orderAgreedRules,
@@ -1734,6 +1785,7 @@ export default function App() {
       date: new Date().toLocaleString('vi-VN'),
       client: orderClientName.trim(),
       contact: orderClientContact.trim(),
+      payerTransferInfo: orderPayerTransferInfo.trim(),
       serviceName: currentEstimate.serviceName,
       qty: orderQty,
       vibe: resolvedVibe,
@@ -1746,7 +1798,7 @@ export default function App() {
           ? formatVnd(exactOrderVnd)
           : currentEstimate.priceDisplay,
       amountVnd: exactOrderVnd >= 1000 ? exactOrderVnd : 0,
-      sampleIds: matchedSampleIds,
+      sampleIds: orderService === 'remake_skill' ? matchedSampleIds : [],
     };
 
     if (
@@ -1814,7 +1866,7 @@ export default function App() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            content: `🏮 **ĐƠN THĨNH MẪU MỚI ${ticketWithId.ticketId}**\n• **Tên / @username:** ${ticketWithId.client}\n• **Liên kết TikTok:** ${ticketWithId.contact}\n• **Hạng mục:** ${ticketWithId.serviceName} (x${ticketWithId.qty})\n• **Hình thức:** ${ticketWithId.vibe} • Khung ${ticketWithId.aspect}\n• **Mẫu chọn:** ${
+            content: `🏮 **ĐƠN THĨNH MẪU MỚI ${ticketWithId.ticketId}**\n• **Tên / @username:** ${ticketWithId.client}\n• **Liên kết TikTok:** ${ticketWithId.contact}\n• **Thông tin CK:** ${ticketWithId.payerTransferInfo || 'Chưa ghi'}\n• **Hạng mục:** ${ticketWithId.serviceName} (x${ticketWithId.qty})\n• **Hình thức:** ${ticketWithId.vibe} • Khung ${ticketWithId.aspect}\n• **Mẫu chọn:** ${
               ticketWithId.codes.join(', ') || 'Không có'
             }\n• **Tạm tính:** ~${ticketWithId.priceDisplay}\n• **Yêu cầu:** ${ticketWithId.idea}`,
           }),
@@ -2900,12 +2952,16 @@ export default function App() {
     const orderKey = order.id || order.ticketId;
     setConfirmingOrderId(orderKey);
     try {
-      const targetSampleIds =
-        Array.isArray(order.sampleIds) && order.sampleIds.length > 0
-          ? order.sampleIds
-          : resolveOrderSelectedSkills(order.codes, samples)
-              .map((r) => r.sample?.id || '')
-              .filter((id) => id.length > 0);
+      const isEditOrCodeBooking =
+        order.serviceName === 'Edit theo yêu cầu' ||
+        order.serviceName === 'Nhập code';
+      const targetSampleIds = isEditOrCodeBooking
+        ? []
+        : Array.isArray(order.sampleIds) && order.sampleIds.length > 0
+        ? order.sampleIds
+        : resolveOrderSelectedSkills(order.codes, samples)
+            .map((r) => r.sample?.id || '')
+            .filter((id) => id.length > 0);
 
       const deliveredItems: DeliveredCodeItem[] = [];
       for (const sid of targetSampleIds) {
@@ -2928,9 +2984,13 @@ export default function App() {
       }
 
       const safeDelivered = sanitizeDeliveredItems(deliveredItems);
+      const paidAmt = Math.max(
+        1000,
+        Math.round(Number(order.amountVnd) || 1000)
+      );
       await updateDoc(doc(db, 'paymentSessions', order.paymentSessionId), {
         status: 'paid',
-        paidAmountVnd: Math.max(1000, Math.round(Number(order.amountVnd) || 1000)),
+        paidAmountVnd: paidAmt,
         sepayTxId: 'ADMIN_MANUAL',
         deliveredItems: safeDelivered,
         updatedAt: serverTimestamp(),
@@ -2939,11 +2999,62 @@ export default function App() {
       if (order.id) {
         await updateDoc(doc(db, 'orders', order.id), {
           status: 'completed',
+          paidAmountVnd:
+            order.paidAmountVnd && order.paidAmountVnd > 0
+              ? order.paidAmountVnd
+              : paidAmt,
+          transferDate:
+            order.transferDate || new Date().toLocaleString('vi-VN'),
+          transferRef: order.transferRef || 'ADMIN_MANUAL',
+          transferMethod:
+            order.transferMethod || 'Chủ Các xác nhận thủ công',
         });
       }
 
       triggerToast(
-        `✅ Đã xác nhận thanh toán & mở khoá ${safeDelivered.length} code cho đơn ${order.ticketId}!`
+        safeDelivered.length > 0
+          ? `✅ Đã xác nhận thanh toán & mở khoá ${safeDelivered.length} code cho đơn ${order.ticketId}!`
+          : `✅ Đã xác nhận đã nhận tiền cho đơn ${order.ticketId}!`
+      );
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `paymentSessions/${order.paymentSessionId}`
+      );
+    } finally {
+      setConfirmingOrderId(null);
+    }
+  };
+
+  const handleRejectOrderZaloPay = async (order: OrderTicket) => {
+    if (!isOwnerUnlocked) return;
+    if (!order.paymentSessionId) {
+      triggerToast('⚠️ Đơn này chưa có phiên thanh toán QR liên kết.');
+      return;
+    }
+    const orderKey = order.id || order.ticketId;
+    setConfirmingOrderId(orderKey);
+    try {
+      await updateDoc(doc(db, 'paymentSessions', order.paymentSessionId), {
+        status: 'rejected_zalopay',
+        sepayTxId: 'ADMIN_ZALOPAY_REJECT',
+        deliveredItems: [],
+        updatedAt: serverTimestamp(),
+      });
+
+      if (order.id) {
+        await updateDoc(doc(db, 'orders', order.id), {
+          status: 'cancelled',
+          transferDate:
+            order.transferDate || new Date().toLocaleString('vi-VN'),
+          transferRef: order.transferRef || 'ADMIN_ZALOPAY_REJECT',
+          transferMethod: 'ZaloPay (Chủ Các từ chối)',
+        });
+      }
+
+      triggerToast(
+        `🚫 Đã đánh dấu đơn ${order.ticketId} vi phạm ZaloPay — khách sẽ thấy thông báo không có code!`
       );
     } catch (error) {
       handleFirestoreError(
@@ -3839,6 +3950,8 @@ export default function App() {
             setOrderClientName={setOrderClientName}
             orderClientContact={orderClientContact}
             setOrderClientContact={setOrderClientContact}
+            orderPayerTransferInfo={orderPayerTransferInfo}
+            setOrderPayerTransferInfo={setOrderPayerTransferInfo}
             orderMusicIdea={orderMusicIdea}
             setOrderMusicIdea={setOrderMusicIdea}
             orderExtraNote={orderExtraNote}
@@ -3874,6 +3987,8 @@ export default function App() {
             setSkillClientName={setSkillClientName}
             skillClientContact={skillClientContact}
             setSkillClientContact={setSkillClientContact}
+            skillPayerTransferInfo={skillPayerTransferInfo}
+            setSkillPayerTransferInfo={setSkillPayerTransferInfo}
             skillClientNote={skillClientNote}
             setSkillClientNote={setSkillClientNote}
             skillNeedPrivacy={skillNeedPrivacy}
@@ -3999,6 +4114,9 @@ export default function App() {
             }}
             onConfirmOrderPayment={(ord) => {
               void handleConfirmOrderPayment(ord);
+            }}
+            onRejectOrderZaloPay={(ord) => {
+              void handleRejectOrderZaloPay(ord);
             }}
             confirmingOrderId={confirmingOrderId}
             cloudinaryConfigured={cloudinaryConfigured}

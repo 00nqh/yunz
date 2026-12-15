@@ -79,6 +79,8 @@ export interface PublicModalsProps {
   setOrderClientName: (v: string) => void;
   orderClientContact: string;
   setOrderClientContact: (v: string) => void;
+  orderPayerTransferInfo: string;
+  setOrderPayerTransferInfo: (v: string) => void;
   orderMusicIdea: string;
   setOrderMusicIdea: (v: string) => void;
   orderExtraNote: string;
@@ -116,6 +118,8 @@ export interface PublicModalsProps {
   setSkillClientName: (v: string) => void;
   skillClientContact: string;
   setSkillClientContact: (v: string) => void;
+  skillPayerTransferInfo: string;
+  setSkillPayerTransferInfo: (v: string) => void;
   skillClientNote: string;
   setSkillClientNote: (v: string) => void;
   skillNeedPrivacy: boolean;
@@ -175,6 +179,8 @@ export function PublicModals({
   setOrderClientName,
   orderClientContact,
   setOrderClientContact,
+  orderPayerTransferInfo,
+  setOrderPayerTransferInfo,
   orderMusicIdea,
   setOrderMusicIdea,
   orderExtraNote,
@@ -208,6 +214,8 @@ export function PublicModals({
   setSkillClientName,
   skillClientContact,
   setSkillClientContact,
+  skillPayerTransferInfo,
+  setSkillPayerTransferInfo,
   skillClientNote,
   setSkillClientNote,
   skillNeedPrivacy,
@@ -498,6 +506,11 @@ export function PublicModals({
                     <p className="text-white font-semibold">
                       {ord.client} ({ord.contact})
                     </p>
+                    {ord.payerTransferInfo && (
+                      <p className="text-[11px] text-emerald-200">
+                        💳 TK chuyển: {ord.payerTransferInfo}
+                      </p>
+                    )}
                     <p className="text-[11px] text-slate-300">
                       {ord.serviceName} • {ord.vibe} • Khung {ord.aspect}
                     </p>
@@ -610,6 +623,11 @@ export function PublicModals({
                   <p className="text-white break-all">
                     <strong>Liên kết TikTok:</strong> {mintedTicket.contact}
                   </p>
+                  {mintedTicket.payerTransferInfo && (
+                    <p className="text-emerald-200">
+                      <strong>Thông tin CK:</strong> {mintedTicket.payerTransferInfo}
+                    </p>
+                  )}
                   <p className="text-sky-200">
                     <strong>Hạng mục:</strong> {mintedTicket.serviceName} (x
                     {mintedTicket.qty}) • {mintedTicket.vibe} •{' '}
@@ -933,6 +951,27 @@ export function PublicModals({
 
                   <div>
                     <label
+                      htmlFor="order-payer-transfer"
+                      className="block text-slate-200 font-medium mb-1"
+                    >
+                      Thông tin chuyển khoản{' '}
+                      <span className="text-rose-500 font-bold">*</span>{' '}
+                      <span className="text-slate-400 text-[11px] font-normal">
+                        (Ngân hàng / MoMo &amp; Tên chủ TK)
+                      </span>
+                    </label>
+                    <input
+                      id="order-payer-transfer"
+                      type="text"
+                      value={orderPayerTransferInfo}
+                      onChange={(e) => setOrderPayerTransferInfo(e.target.value)}
+                      placeholder="VD: MB Bank - NGUYEN VAN A (không dùng ZaloPay)"
+                      className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                    />
+                  </div>
+
+                  <div>
+                    <label
                       htmlFor="order-music-idea"
                       className="block text-slate-200 font-medium mb-1"
                     >
@@ -1124,6 +1163,11 @@ export function PublicModals({
                   <p className="text-white break-all">
                     <strong>Liên kết TikTok:</strong> {mintedTicket.contact}
                   </p>
+                  {mintedTicket.payerTransferInfo && (
+                    <p className="text-emerald-200">
+                      <strong>Thông tin CK:</strong> {mintedTicket.payerTransferInfo}
+                    </p>
+                  )}
                   <div className="space-y-1">
                     <p className="text-[#fde68a] font-semibold">
                       Các skill đã chọn ({mintedTicket.qty} mẫu):
@@ -1344,6 +1388,27 @@ export function PublicModals({
                       value={skillClientContact}
                       onChange={(e) => setSkillClientContact(e.target.value)}
                       placeholder="Ví dụ: https://www.tiktok.com/@username"
+                      className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="skill-payer-transfer"
+                      className="block text-slate-200 font-medium mb-1"
+                    >
+                      Thông tin chuyển khoản{' '}
+                      <span className="text-rose-500 font-bold">*</span>{' '}
+                      <span className="text-slate-400 text-[11px] font-normal">
+                        (Ngân hàng / MoMo &amp; Tên chủ TK)
+                      </span>
+                    </label>
+                    <input
+                      id="skill-payer-transfer"
+                      type="text"
+                      value={skillPayerTransferInfo}
+                      onChange={(e) => setSkillPayerTransferInfo(e.target.value)}
+                      placeholder="VD: MB Bank - NGUYEN VAN A (không dùng ZaloPay)"
                       className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
                     />
                   </div>

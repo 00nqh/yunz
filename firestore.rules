@@ -201,11 +201,12 @@ service cloud.firestore {
         && isValidPaymentCode(data.paymentCode)
         && data.amountVnd is int && data.amountVnd >= 1000 && data.amountVnd <= 50000000
         && data.paidAmountVnd is int && data.paidAmountVnd >= 0 && data.paidAmountVnd <= 50000000
-        && data.status in ['pending', 'paid', 'expired']
+        && data.status in ['pending', 'paid', 'expired', 'rejected_zalopay']
         && isValidIdList(data.sampleIds, 30)
         && isValidCodeLabelList(data.itemLabels, 30)
         && data.sepayTxId is string && data.sepayTxId.size() <= 80
         && data.deliveredItems is list && data.deliveredItems.size() <= 30
+        && (data.status != 'rejected_zalopay' || data.deliveredItems.size() == 0)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -258,16 +259,19 @@ service cloud.firestore {
           'priceDisplay', 'status', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ticketId', 'date', 'client', 'contact', 'serviceName',
-          'qty', 'vibe', 'aspect', 'codes', 'needPrivacy', 'idea',
-          'priceDisplay', 'status', 'paymentSessionId', 'paymentCode',
-          'amountVnd', 'sampleIds', 'createdAt'
+          'id', 'ticketId', 'date', 'client', 'contact', 'payerTransferInfo',
+          'serviceName', 'qty', 'vibe', 'aspect', 'codes', 'needPrivacy',
+          'idea', 'priceDisplay', 'status', 'paymentSessionId', 'paymentCode',
+          'amountVnd', 'sampleIds', 'paidAmountVnd', 'transferDate',
+          'transferGateway', 'transferContent', 'transferDescription',
+          'transferRef', 'transferMethod', 'createdAt'
         ])
         && data.id is string && data.id == orderId && isValidId(data.id)
         && data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 32
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 60
         && data.client is string && data.client.size() >= 1 && data.client.size() <= 120
         && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 500
+        && (!('payerTransferInfo' in data) || (data.payerTransferInfo is string && data.payerTransferInfo.size() <= 200))
         && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 100
         && data.qty is int && data.qty >= 1 && data.qty <= 50
         && data.vibe is string && data.vibe.size() >= 1 && data.vibe.size() <= 80
@@ -288,6 +292,13 @@ service cloud.firestore {
         ))
         && (!('amountVnd' in data) || (data.amountVnd is int && data.amountVnd >= 0 && data.amountVnd <= 50000000))
         && (!('sampleIds' in data) || isValidIdList(data.sampleIds, 30))
+        && (!('paidAmountVnd' in data) || (data.paidAmountVnd is int && data.paidAmountVnd >= 0 && data.paidAmountVnd <= 50000000))
+        && (!('transferDate' in data) || (data.transferDate is string && data.transferDate.size() <= 60))
+        && (!('transferGateway' in data) || (data.transferGateway is string && data.transferGateway.size() <= 60))
+        && (!('transferContent' in data) || (data.transferContent is string && data.transferContent.size() <= 400))
+        && (!('transferDescription' in data) || (data.transferDescription is string && data.transferDescription.size() <= 500))
+        && (!('transferRef' in data) || (data.transferRef is string && data.transferRef.size() <= 80))
+        && (!('transferMethod' in data) || (data.transferMethod is string && data.transferMethod.size() <= 80))
         && data.createdAt is timestamp;
     }
 
@@ -456,6 +467,17 @@ service cloud.firestore {
         && isValidOrder(incoming(), orderId)
         && incoming().client.matches('.*@[^\\s]+.*')
         && incoming().contact.matches('^https?://([a-zA-Z0-9-]+\\.)*tiktok\\.com/[^\\s]+$')
+        && 'payerTransferInfo' in incoming()
+        && incoming().payerTransferInfo is string
+        && incoming().payerTransferInfo.size() >= 1
+        && incoming().payerTransferInfo.size() <= 200
+        && (!('paidAmountVnd' in incoming()) || incoming().paidAmountVnd == 0)
+        && (!('transferDate' in incoming()) || incoming().transferDate == '')
+        && (!('transferGateway' in incoming()) || incoming().transferGateway == '')
+        && (!('transferContent' in incoming()) || incoming().transferContent == '')
+        && (!('transferDescription' in incoming()) || incoming().transferDescription == '')
+        && (!('transferRef' in incoming()) || incoming().transferRef == '')
+        && (!('transferMethod' in incoming()) || incoming().transferMethod == '')
         && (
           (incoming().serviceName in ['Edit theo yêu cầu', 'Nhập code'] && incoming().needPrivacy == false) ||
           (!(incoming().serviceName in ['Edit theo yêu cầu', 'Nhập code']) && incoming().needPrivacy == true)
@@ -465,7 +487,10 @@ service cloud.firestore {
       allow update: if isValidId(orderId)
         && isValidOrder(incoming(), orderId)
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'paidAmountVnd', 'transferDate', 'transferGateway',
+          'transferContent', 'transferDescription', 'transferRef', 'transferMethod'
+        ])
         && isAdmin();
       allow delete: if isValidId(orderId) && isAdmin();
     }

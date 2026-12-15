@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Ban,
   Check,
   CheckCircle2,
   Copy,
@@ -99,6 +100,11 @@ export function PaymentCheckoutModal({
                   <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
                   <span>Đã Mở Khoá Code</span>
                 </>
+              ) : session?.status === 'rejected_zalopay' ? (
+                <>
+                  <Ban className="w-5 h-5 text-rose-400 shrink-0" />
+                  <span className="text-rose-200">Từ Chối Mở Code (ZaloPay)</span>
+                </>
               ) : (
                 <>
                   <QrCode className="w-5 h-5 text-[#fde68a] shrink-0" />
@@ -109,6 +115,8 @@ export function PaymentCheckoutModal({
             <p className="text-[11px] text-slate-300 mt-0.5">
               {session?.status === 'paid'
                 ? 'Giao dịch đã xác nhận • Toàn bộ code của bạn đã sẵn sàng bên dưới'
+                : session?.status === 'rejected_zalopay'
+                ? 'Phát hiện giao dịch chuyển khoản qua ZaloPay • Hệ thống không mở khoá code'
                 : 'Quét QR đúng số tiền & nội dung • Code tự hiện ngay sau khi chuyển khoản'}
             </p>
           </div>
@@ -175,10 +183,16 @@ export function PaymentCheckoutModal({
                       className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                         rec.status === 'paid'
                           ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-400/40'
+                          : rec.status === 'rejected_zalopay'
+                          ? 'bg-rose-600/35 text-rose-200 border border-rose-400/50'
                           : 'bg-amber-600/30 text-amber-200 border border-amber-400/40'
                       }`}
                     >
-                      {rec.status === 'paid' ? '✓ Đã mở' : 'Đang chờ'}
+                      {rec.status === 'paid'
+                        ? '✓ Đã mở'
+                        : rec.status === 'rejected_zalopay'
+                        ? '🚫 ZaloPay'
+                        : 'Đang chờ'}
                     </span>
                   </button>
                 );
@@ -256,6 +270,18 @@ export function PaymentCheckoutModal({
                 <strong className="font-mono">{session.ticketId}</strong>.
               </div>
             )}
+
+            {/* Explicit Anti-ZaloPay Warning Banner */}
+            <div className="rounded-2xl p-3 bg-rose-950/60 border border-rose-400/50 flex items-start gap-2.5 text-rose-100">
+              <Ban className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <p className="text-[11px] leading-relaxed">
+                <strong className="text-rose-200">
+                  🚫 TUYỆT ĐỐI KHÔNG dùng ZaloPay quét mã / chuyển khoản!
+                </strong>{' '}
+                Chỉ quét bằng App Ngân Hàng hoặc MoMo. Nếu chuyển bằng ZaloPay, web sẽ tự
+                động báo lỗi và <strong>không có code</strong>.
+              </p>
+            </div>
 
             {/* Structured Copyable Bank Details */}
             <div
@@ -388,6 +414,43 @@ export function PaymentCheckoutModal({
           </div>
         )}
 
+        {/* REJECTED ZALOPAY STATE: NO CODE UNLOCKED */}
+        {session && session.status === 'rejected_zalopay' && (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-2xl p-5 bg-rose-950/75 border-2 border-rose-400/70 text-center space-y-2.5 shadow-lg">
+              <div className="w-12 h-12 rounded-full bg-rose-500/25 border border-rose-400/60 flex items-center justify-center mx-auto">
+                <Ban className="w-6 h-6 text-rose-300" />
+              </div>
+              <h3 className="font-display-serif text-lg sm:text-xl font-extrabold text-rose-200">
+                Bạn đã dùng ZaloPay! Nên sẽ không có code.
+              </h3>
+              <p className="text-[11.5px] text-rose-100/95 leading-relaxed">
+                Hệ thống phát hiện giao dịch này được chuyển từ <strong>ZaloPay</strong>.
+                Đúng theo quy định bạn đã xác nhận khi đóng <strong>Ấn Chu Sa</strong>,
+                mọi giao dịch chuyển khoản qua ZaloPay đều bị từ chối tự động và{' '}
+                <strong>sẽ không được mở khoá code</strong>.
+              </p>
+              <div className="pt-1.5 border-t border-rose-400/25 text-[11px] text-rose-200/90 space-y-0.5">
+                <p>
+                  Mã đơn: <strong className="font-mono">{session.ticketId}</strong> • Mã
+                  CK: <strong className="font-mono">{session.paymentCode}</strong>
+                </p>
+                {session.sepayTxId && (
+                  <p className="text-[10px] text-rose-300/80">
+                    Mã tham chiếu: <span className="font-mono">#{session.sepayTxId}</span>
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-2xl p-3 bg-black/40 border border-white/10 text-[11px] text-slate-300 text-center leading-relaxed">
+              Nếu bạn muốn mua lại đúng quy định, vui lòng tạo đơn mới và chỉ thanh toán
+              bằng <strong>App Ngân Hàng</strong> hoặc <strong>MoMo</strong> (tuyệt đối
+              không dùng ZaloPay).
+            </div>
+          </div>
+        )}
+
         {/* PAID / UNLOCKED STATE: DELIVERED SECRET CODES */}
         {session && session.status === 'paid' && (
           <div className="space-y-3 text-xs">
@@ -411,12 +474,12 @@ export function PaymentCheckoutModal({
             {session.deliveredItems.length === 0 ? (
               <div className="rounded-2xl p-4 bg-black/40 border border-[#e6be70]/35 text-center space-y-1.5">
                 <p className="font-bold text-[#fde68a]">
-                  ✓ Chủ Các đã nhận đủ tiền cho đơn này!
+                  ✓ Chủ Các đã nhận đủ tiền &amp; lưu thông tin chuyển khoản vào đơn!
                 </p>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
-                  Mẫu bạn chọn hiện chưa gắn tệp tự giao sẵn trong Kho Code. Chủ Các sẽ
-                  gửi trực tiếp qua kênh liên hệ bạn đã điền trong đơn{' '}
-                  <strong className="font-mono">{session.ticketId}</strong>.
+                  Đơn <strong className="font-mono">{session.ticketId}</strong> đã được
+                  ghi nhận thanh toán tự động. Chủ Các sẽ tiến hành xử lý và gửi thành
+                  phẩm / code trực tiếp qua kênh liên hệ bạn đã điền.
                 </p>
               </div>
             ) : (

@@ -92,7 +92,7 @@ export interface DeliveredCodeItem {
   deliveryNote: string;
 }
 
-export type PaymentSessionStatus = 'pending' | 'paid' | 'expired';
+export type PaymentSessionStatus = 'pending' | 'paid' | 'expired' | 'rejected_zalopay';
 
 export interface PaymentSession {
   id: string;
@@ -175,6 +175,16 @@ export interface OrderTicket {
   paymentCode?: string;
   amountVnd?: number;
   sampleIds?: string[];
+  /** Customer-declared sender bank/wallet & account holder name */
+  payerTransferInfo?: string;
+  /** Verified incoming transfer details written by SePay webhook or Admin */
+  paidAmountVnd?: number;
+  transferDate?: string;
+  transferGateway?: string;
+  transferContent?: string;
+  transferDescription?: string;
+  transferRef?: string;
+  transferMethod?: string;
   createdAtMs?: number;
 }
 

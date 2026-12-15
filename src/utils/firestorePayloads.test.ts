@@ -153,13 +153,14 @@ test('parseQrUrlsInput filters invalid lines and caps at 10 URLs', () => {
   assert.equal(parsed[0], 'https://img.example.com/qr0.png');
 });
 
-test('buildOrderFirestoreFields forces pending status and clamps qty & codes', () => {
+test('buildOrderFirestoreFields forces pending status, preserves payerTransferInfo, blocks transfer receipt spoofing, and clamps qty & codes', () => {
   const payload = buildOrderFirestoreFields(
     {
       ticketId: '#NG-9999',
       date: '13/12/2026',
       client: 'Vân / @vandiep',
-      contact: 'Tik @vandiep',
+      contact: 'https://www.tiktok.com/@vandiep',
+      payerTransferInfo: 'MB Bank - NGUYEN VAN A',
       serviceName: 'Edit theo yêu cầu',
       qty: 999,
       vibe: 'Múa skill',
@@ -173,6 +174,9 @@ test('buildOrderFirestoreFields forces pending status and clamps qty & codes', (
       paymentCode: 'VDC7K9M2XA',
       amountVnd: 35000,
       sampleIds: ['sample_1', '../bad'],
+      paidAmountVnd: 999999,
+      transferRef: 'SPOOFED_TX',
+      transferContent: 'SPOOFED_MEMO',
     },
     'ord_123'
   );
@@ -183,6 +187,10 @@ test('buildOrderFirestoreFields forces pending status and clamps qty & codes', (
   assert.equal(payload.paymentCode, 'VDC7K9M2XA');
   assert.equal(payload.amountVnd, 35000);
   assert.deepEqual(payload.sampleIds, ['sample_1']);
+  assert.equal(payload.payerTransferInfo, 'MB Bank - NGUYEN VAN A');
+  assert.equal(payload.paidAmountVnd, 0);
+  assert.equal(payload.transferRef, '');
+  assert.equal(payload.transferContent, '');
 });
 
 test('settings, poll, guestNote, and customTrack builders strip unsafe URLs', () => {

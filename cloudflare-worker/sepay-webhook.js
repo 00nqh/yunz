@@ -70,6 +70,29 @@ function extractPaymentCode(content, explicitCode) {
   return '';
 }
 
+function isZaloPayTransfer(payload) {
+  if (!payload || typeof payload !== 'object') return false;
+  const candidates = [
+    payload.content,
+    payload.description,
+    payload.gateway,
+    payload.subAccount,
+    payload.referenceCode,
+  ];
+  // Matches ZALOPAY, ZALO PAY, ZLP, and ZION (Công ty CP ZION — legal operator of ZaloPay in NAPAS/MB Bank)
+  const zaloRegex = /(?:ZALOPAY|ZALO[\s._-]*PAY|\bZLP\b|\bZION\b)/i;
+  for (const raw of candidates) {
+    const cleaned = String(raw || '')
+      .replace(/\bVDC[A-Z0-9]{5,12}\b/gi, ' ')
+      .trim();
+    if (!cleaned) continue;
+    if (zaloRegex.test(cleaned)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function base64UrlEncode(input) {
   const bytes =
     typeof input === 'string' ? new TextEncoder().encode(input) : new Uint8Array(input);
@@ -337,6 +360,49 @@ export default {
         return jsonResponse({ ok: true, ignored: 'already_processed', paymentCode });
       }
 
+      const nowIso = new Date().toISOString();
+      const sepayTxId = String(payload.id || payload.referenceCode || '').slice(0, 80);
+      const transferOrderDetails = {
+        paidAmountVnd: transferAmount,
+        transferDate: String(payload.transactionDate || nowIso).slice(0, 60),
+        transferGateway: String(payload.gateway || '').slice(0, 60),
+        transferContent: String(payload.content || '').slice(0, 400),
+        transferDescription: String(payload.description || '').slice(0, 500),
+        transferRef: sepayTxId,
+      };
+
+      // Block ZaloPay transfers strictly: DO NOT read /sampleVault and DO NOT deliver any codes!
+      if (isZaloPayTransfer(payload)) {
+        await patchFirestoreDoc(env, token, `paymentSessions/${encodeURIComponent(session._docId)}`, {
+          status: 'rejected_zalopay',
+          paidAmountVnd: transferAmount,
+          sepayTxId,
+          deliveredItems: [],
+          updatedAt: nowIso,
+        });
+
+        if (session.orderId && typeof session.orderId === 'string') {
+          try {
+            await patchFirestoreDoc(env, token, `orders/${encodeURIComponent(session.orderId)}`, {
+              ...transferOrderDetails,
+              status: 'cancelled',
+              transferMethod: 'ZaloPay (Bị từ chối)',
+            });
+          } catch {
+            // Non-fatal
+          }
+        }
+
+        return jsonResponse({
+          ok: true,
+          fulfilled: false,
+          rejected: 'zalopay_prohibited',
+          sessionId: session._docId,
+          paymentCode,
+          paidAmountVnd: transferAmount,
+        });
+      }
+
       // Re-compute authoritative expected total strictly from each sample's entered price in Firestore /samples (anti-tampering!)
       const sampleIds = Array.isArray(session.sampleIds)
         ? session.sampleIds.filter((id) => typeof id === 'string' && id.length > 0).slice(0, 30)
@@ -370,6 +436,16 @@ export default {
       );
 
       if (expectedAmountVnd < MIN_PAYMENT_VND || transferAmount < expectedAmountVnd) {
+        if (session.orderId && typeof session.orderId === 'string') {
+          try {
+            await patchFirestoreDoc(env, token, `orders/${encodeURIComponent(session.orderId)}`, {
+              ...transferOrderDetails,
+              transferMethod: 'Chuyển thiếu tiền (SePay)',
+            });
+          } catch {
+            // Non-fatal
+          }
+        }
         return jsonResponse({
           ok: false,
           reason: 'insufficient_amount',
@@ -394,9 +470,6 @@ export default {
         });
       }
 
-      const nowIso = new Date().toISOString();
-      const sepayTxId = String(payload.id || payload.referenceCode || '').slice(0, 80);
-
       await patchFirestoreDoc(env, token, `paymentSessions/${encodeURIComponent(session._docId)}`, {
         status: 'paid',
         paidAmountVnd: transferAmount,
@@ -408,7 +481,9 @@ export default {
       if (session.orderId && typeof session.orderId === 'string') {
         try {
           await patchFirestoreDoc(env, token, `orders/${encodeURIComponent(session.orderId)}`, {
+            ...transferOrderDetails,
             status: 'completed',
+            transferMethod: 'VietQR / SePay',
           });
         } catch {
           // Non-fatal: paymentSession is already fulfilled

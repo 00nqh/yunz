@@ -367,6 +367,7 @@ export function buildOrderFirestoreFields(order: OrderTicket, docId: string) {
     date: truncateString(order.date || new Date().toLocaleString('vi-VN'), 60),
     client: truncateString(order.client, 120),
     contact: truncateString(order.contact, 500),
+    payerTransferInfo: truncateString(order.payerTransferInfo || '', 200),
     serviceName: truncateString(order.serviceName || 'Thĩnh Mẫu', 100),
     qty: safeQty,
     vibe: truncateString(order.vibe || 'Múa skill', 80),
@@ -380,6 +381,13 @@ export function buildOrderFirestoreFields(order: OrderTicket, docId: string) {
     paymentCode: safePaymentCode,
     amountVnd: safeAmountVnd,
     sampleIds: safeSampleIds,
+    paidAmountVnd: 0,
+    transferDate: '',
+    transferGateway: '',
+    transferContent: '',
+    transferDescription: '',
+    transferRef: '',
+    transferMethod: '',
   };
 }
 

@@ -134,6 +134,7 @@ export interface AdminModalsProps {
   ordersInbox: OrderTicket[];
   onDeleteOrder: (order: OrderTicket) => void;
   onConfirmOrderPayment: (order: OrderTicket) => Promise<void> | void;
+  onRejectOrderZaloPay: (order: OrderTicket) => Promise<void> | void;
   confirmingOrderId: string | null;
 
   // Cloudinary auto-upload & bulk migration
@@ -242,6 +243,7 @@ export function AdminModals({
   ordersInbox,
   onDeleteOrder,
   onConfirmOrderPayment,
+  onRejectOrderZaloPay,
   confirmingOrderId,
   cloudinaryConfigured,
   localUnsyncedCount,
@@ -1367,11 +1369,15 @@ export function AdminModals({
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                 selectedOrder.status === 'completed'
                                   ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-400/40'
+                                  : selectedOrder.status === 'cancelled'
+                                  ? 'bg-rose-600/30 text-rose-200 border border-rose-400/40'
                                   : 'bg-amber-600/25 text-amber-200 border border-amber-400/40'
                               }`}
                             >
                               {selectedOrder.status === 'completed'
                                 ? '✓ Đã giao / Đã TT'
+                                : selectedOrder.status === 'cancelled'
+                                ? '🚫 Đã từ chối (ZaloPay)'
                                 : '⏳ Chờ thanh toán'}
                             </span>
                           </div>
@@ -1385,36 +1391,6 @@ export function AdminModals({
                             : `~${selectedOrder.priceDisplay}`}
                         </span>
                       </div>
-
-                      {selectedOrder.paymentCode && (
-                        <div className="rounded-xl p-2.5 bg-black/45 border border-emerald-400/30 flex items-center justify-between gap-2 flex-wrap">
-                          <div className="text-[11px]">
-                            <span className="text-slate-400">Mã nội dung CK: </span>
-                            <strong className="font-mono text-[#fde68a]">
-                              {selectedOrder.paymentCode}
-                            </strong>
-                          </div>
-                          {selectedOrder.status !== 'completed' &&
-                            selectedOrder.paymentSessionId && (
-                              <button
-                                type="button"
-                                disabled={
-                                  confirmingOrderId ===
-                                  (selectedOrder.id || selectedOrder.ticketId)
-                                }
-                                onClick={() =>
-                                  void onConfirmOrderPayment(selectedOrder)
-                                }
-                                className="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer transition"
-                              >
-                                {confirmingOrderId ===
-                                (selectedOrder.id || selectedOrder.ticketId)
-                                  ? '⏳ Đang mở khoá...'
-                                  : '✓ Xác nhận đã nhận tiền — Mở code ngay'}
-                              </button>
-                            )}
-                        </div>
-                      )}
 
                       <div className="space-y-1 text-[11px]">
                         <p className="text-white">
@@ -1447,6 +1423,148 @@ export function AdminModals({
                           </p>
                         )}
                       </div>
+                    </div>
+
+                    {/* THÔNG TIN CHUYỂN KHOẢN CỦA KHÁCH */}
+                    <div
+                      className={`rounded-2xl p-3.5 border border-emerald-400/35 space-y-2.5 ${theme.subCardBg}`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <h4 className="font-bold text-emerald-200 text-xs">
+                          💳 Thông Tin Chuyển Khoản Của Khách
+                        </h4>
+                        {selectedOrder.paidAmountVnd &&
+                        selectedOrder.paidAmountVnd > 0 ? (
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-600/30 border border-emerald-400/45 text-[10px] font-bold text-emerald-100">
+                            Thực nhận: {formatVnd(selectedOrder.paidAmountVnd)}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="space-y-1.5 text-[11px] rounded-xl p-2.5 bg-black/40 border border-white/10">
+                        <p className="text-white break-words">
+                          <span className="text-slate-400">
+                            Khách khai báo TK chuyển:
+                          </span>{' '}
+                          <strong className="text-[#fde68a]">
+                            {selectedOrder.payerTransferInfo ||
+                              'Chưa điền (đơn cũ)'}
+                          </strong>
+                        </p>
+                        {selectedOrder.paymentCode && (
+                          <p className="text-white">
+                            <span className="text-slate-400">
+                              Mã nội dung CK:
+                            </span>{' '}
+                            <strong className="font-mono text-emerald-200">
+                              {selectedOrder.paymentCode}
+                            </strong>
+                          </p>
+                        )}
+                        {(selectedOrder.transferMethod ||
+                          selectedOrder.transferGateway) && (
+                          <p className="text-slate-200">
+                            <span className="text-slate-400">
+                              Hình thức / Ngân hàng nhận:
+                            </span>{' '}
+                            <strong>
+                              {[
+                                selectedOrder.transferMethod,
+                                selectedOrder.transferGateway,
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
+                            </strong>
+                          </p>
+                        )}
+                        {selectedOrder.transferDate && (
+                          <p className="text-slate-200">
+                            <span className="text-slate-400">
+                              Thời gian CK:
+                            </span>{' '}
+                            <strong>{selectedOrder.transferDate}</strong>
+                          </p>
+                        )}
+                        {selectedOrder.transferRef && (
+                          <p className="text-slate-200 break-all">
+                            <span className="text-slate-400">
+                              Mã giao dịch / tham chiếu:
+                            </span>{' '}
+                            <strong className="font-mono text-sky-200">
+                              {selectedOrder.transferRef}
+                            </strong>
+                          </p>
+                        )}
+                        {selectedOrder.transferContent && (
+                          <div className="pt-1 space-y-1">
+                            <p className="text-[10px] text-slate-400">
+                              Nội dung CK sao kê ngân hàng:
+                            </p>
+                            <p className="font-mono text-[10px] text-emerald-100 bg-black/55 border border-emerald-400/25 rounded-lg p-2 break-words whitespace-pre-wrap">
+                              {selectedOrder.transferContent}
+                            </p>
+                          </div>
+                        )}
+                        {selectedOrder.transferDescription &&
+                          selectedOrder.transferDescription !==
+                            selectedOrder.transferContent && (
+                            <div className="pt-1 space-y-1">
+                              <p className="text-[10px] text-slate-400">
+                                Mô tả chi tiết từ ngân hàng:
+                              </p>
+                              <p className="font-mono text-[10px] text-slate-200 bg-black/45 border border-white/10 rounded-lg p-2 break-words whitespace-pre-wrap">
+                                {selectedOrder.transferDescription}
+                              </p>
+                            </div>
+                          )}
+                        {!selectedOrder.transferContent &&
+                          !selectedOrder.transferRef &&
+                          (!selectedOrder.paidAmountVnd ||
+                            selectedOrder.paidAmountVnd <= 0) && (
+                            <p className="text-[10px] text-slate-400 italic">
+                              Chưa có giao dịch ngân hàng tự động ghi nhận vào
+                              đơn này.
+                            </p>
+                          )}
+                      </div>
+
+                      {selectedOrder.paymentSessionId && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {selectedOrder.status !== 'completed' && (
+                            <button
+                              type="button"
+                              disabled={
+                                confirmingOrderId ===
+                                (selectedOrder.id || selectedOrder.ticketId)
+                              }
+                              onClick={() =>
+                                void onConfirmOrderPayment(selectedOrder)
+                              }
+                              className="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer transition"
+                            >
+                              {confirmingOrderId ===
+                              (selectedOrder.id || selectedOrder.ticketId)
+                                ? '⏳ Đang xử lý...'
+                                : '✓ Xác nhận đã nhận tiền — Mở code ngay'}
+                            </button>
+                          )}
+                          {selectedOrder.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              disabled={
+                                confirmingOrderId ===
+                                (selectedOrder.id || selectedOrder.ticketId)
+                              }
+                              onClick={() =>
+                                void onRejectOrderZaloPay(selectedOrder)
+                              }
+                              className="px-3 py-1.5 rounded-full bg-rose-700/85 hover:bg-rose-600 text-white font-bold text-[11px] cursor-pointer transition border border-rose-400/40"
+                            >
+                              🚫 Từ chối: Khách dùng ZaloPay
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* DANH SÁCH CÁC SKILL KHÁCH ĐÃ CHỌN */}
@@ -1547,11 +1665,15 @@ export function AdminModals({
                                     className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
                                       ord.status === 'completed'
                                         ? 'bg-emerald-600/30 text-emerald-200'
+                                        : ord.status === 'cancelled'
+                                        ? 'bg-rose-600/30 text-rose-200'
                                         : 'bg-amber-600/25 text-amber-200'
                                     }`}
                                   >
                                     {ord.status === 'completed'
                                       ? '✓ Đã mở'
+                                      : ord.status === 'cancelled'
+                                      ? '🚫 ZaloPay'
                                       : ord.paymentCode}
                                   </span>
                                 )}
@@ -1567,6 +1689,16 @@ export function AdminModals({
                             <p className="text-[11px] text-sky-200 truncate">
                               {ord.serviceName} (x{ord.qty}) • {ord.vibe}
                             </p>
+                            {(ord.payerTransferInfo ||
+                              (ord.paidAmountVnd && ord.paidAmountVnd > 0)) && (
+                              <p className="text-[10px] text-emerald-200 truncate">
+                                💳{' '}
+                                {ord.payerTransferInfo || 'Đã ghi nhận CK'}
+                                {ord.paidAmountVnd && ord.paidAmountVnd > 0
+                                  ? ` • ✓ Thực nhận ${formatVnd(ord.paidAmountVnd)}`
+                                  : ''}
+                              </p>
+                            )}
                             {skillCount > 0 && (
                               <div className="flex flex-wrap gap-1 pt-0.5">
                                 {ord.codes.slice(0, 3).map((c, idx) => (

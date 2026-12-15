@@ -62,7 +62,11 @@ test('Dirty Dozen #6, #7, #8, #9: PII orders & private settings & sampleVault ar
   );
   assert.match(
     rulesText,
-    /match \/orders\/\{orderId\}[\s\S]*?tiktok\\\\\.com[\s\S]*?'Edit theo yêu cầu', 'Nhập code'\][\s\S]*?incoming\(\)\.needPrivacy == false[\s\S]*?incoming\(\)\.needPrivacy == true[\s\S]*?incoming\(\)\.status == 'pending'/
+    /match \/orders\/\{orderId\}[\s\S]*?tiktok\\\\\.com[\s\S]*?'payerTransferInfo' in incoming\(\)[\s\S]*?incoming\(\)\.paidAmountVnd == 0[\s\S]*?'Edit theo yêu cầu', 'Nhập code'\][\s\S]*?incoming\(\)\.needPrivacy == false[\s\S]*?incoming\(\)\.needPrivacy == true[\s\S]*?incoming\(\)\.status == 'pending'/
+  );
+  assert.match(
+    rulesText,
+    /match \/orders\/\{orderId\}[\s\S]*?allow update:[\s\S]*?affectedKeys\(\)\.hasOnly\(\[\s*'status', 'paidAmountVnd', 'transferDate', 'transferGateway',\s*'transferContent', 'transferDescription', 'transferRef', 'transferMethod'\s*\]\)[\s\S]*?isAdmin\(\);/
   );
   assert.match(
     rulesText,
@@ -86,6 +90,14 @@ test('Payment sessions enforce capability-scoped get, Admin-only list/update, an
   assert.match(
     rulesText,
     /match \/paymentSessions\/\{sessionId\}[\s\S]*?incoming\(\)\.amountVnd >= 11000[\s\S]*?incoming\(\)\.status == 'pending'[\s\S]*?incoming\(\)\.paidAmountVnd == 0[\s\S]*?incoming\(\)\.deliveredItems\.size\(\) == 0/
+  );
+  assert.match(
+    rulesText,
+    /data\.status in \['pending', 'paid', 'expired', 'rejected_zalopay'\]/
+  );
+  assert.match(
+    rulesText,
+    /\(data\.status != 'rejected_zalopay' \|\| data\.deliveredItems\.size\(\) == 0\)/
   );
   assert.match(
     rulesText,

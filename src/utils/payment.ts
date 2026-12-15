@@ -227,13 +227,53 @@ export function extractPaymentCodeFromContent(
   return '';
 }
 
+export interface TransferOriginFields {
+  content?: string;
+  description?: string;
+  gateway?: string;
+  subAccount?: string;
+  referenceCode?: string;
+}
+
+/**
+ * Detects whether an incoming SePay / Vietnamese bank statement webhook originated from ZaloPay.
+ * Checks common NAPAS 247 / MB Bank markers for ZaloPay:
+ * - `ZALOPAY` / `ZALO PAY` / `ZALO_PAY` / `ZALO-PAY`
+ * - `ZLP` (ZaloPay short tag in interbank transfer descriptions)
+ * - `ZION` (Công ty Cổ phần ZION — the licensed payment intermediary operating ZaloPay in NAPAS)
+ *
+ * Strips `VDC[A-Z0-9]{5,12}` payment codes first so a random code like `VDCZLP2345` never false-positives.
+ */
+export function isZaloPayTransferPayload(fields: TransferOriginFields): boolean {
+  const candidates = [
+    fields.content,
+    fields.description,
+    fields.gateway,
+    fields.subAccount,
+    fields.referenceCode,
+  ];
+  const zaloRegex = /(?:ZALOPAY|ZALO[\s._-]*PAY|\bZLP\b|\bZION\b)/i;
+  for (const raw of candidates) {
+    const cleaned = String(raw || '')
+      .replace(/\bVDC[A-Z0-9]{5,12}\b/gi, ' ')
+      .trim();
+    if (!cleaned) continue;
+    if (zaloRegex.test(cleaned)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface SepayWebhookEvaluationInput {
   transferType: string;
   transferAmount: number;
-  sessionStatus: 'pending' | 'paid' | 'expired';
+  sessionStatus: 'pending' | 'paid' | 'expired' | 'rejected_zalopay';
   sessionAmountVnd: number;
   authoritativeSamplePricesK: number[];
   includePrivacyFee?: boolean;
+  isZaloPay?: boolean;
+  transferFields?: TransferOriginFields;
 }
 
 export interface SepayWebhookEvaluationResult {
@@ -242,6 +282,7 @@ export interface SepayWebhookEvaluationResult {
     | 'ok'
     | 'not_incoming_transfer'
     | 'already_processed'
+    | 'zalopay_prohibited'
     | 'unpriced_sample'
     | 'insufficient_amount';
   expectedAmountVnd: number;
@@ -249,9 +290,10 @@ export interface SepayWebhookEvaluationResult {
 
 /**
  * Pure deterministic verification logic mirrored in `cloudflare-worker/sepay-webhook.js`.
- * Protects against client-side price tampering by re-computing the authoritative VND total
- * strictly from each sample's explicit price in `/samples` (no flat default price fallback)
- * and requiring `transferAmount >= max(sessionAmountVnd, authoritativeTotalVnd)`.
+ * Blocks prohibited ZaloPay transfers (`zalopay_prohibited`), and protects against client-side
+ * price tampering by re-computing the authoritative VND total strictly from each sample's
+ * explicit price in `/samples` (no flat default price fallback) and requiring
+ * `transferAmount >= max(sessionAmountVnd, authoritativeTotalVnd)`.
  */
 export function evaluateSepayWebhookMatch(
   input: SepayWebhookEvaluationInput
@@ -267,6 +309,17 @@ export function evaluateSepayWebhookMatch(
     return {
       shouldFulfill: false,
       reason: 'already_processed',
+      expectedAmountVnd: input.sessionAmountVnd,
+    };
+  }
+
+  const detectedZaloPay =
+    Boolean(input.isZaloPay) ||
+    (input.transferFields ? isZaloPayTransferPayload(input.transferFields) : false);
+  if (detectedZaloPay) {
+    return {
+      shouldFulfill: false,
+      reason: 'zalopay_prohibited',
       expectedAmountVnd: input.sessionAmountVnd,
     };
   }
