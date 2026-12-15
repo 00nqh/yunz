@@ -1421,9 +1421,20 @@ export function AdminModals({
                           <span className="text-slate-400">Khách hàng:</span>{' '}
                           <strong>{selectedOrder.client}</strong>
                         </p>
-                        <p className="text-[#fde68a]">
-                          <span className="text-slate-400">Liên hệ:</span>{' '}
-                          <strong>{selectedOrder.contact}</strong>
+                        <p className="text-[#fde68a] break-all">
+                          <span className="text-slate-400">Liên kết TikTok:</span>{' '}
+                          {/^https?:\/\//i.test(selectedOrder.contact) ? (
+                            <a
+                              href={selectedOrder.contact}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-bold underline hover:text-amber-200"
+                            >
+                              {selectedOrder.contact}
+                            </a>
+                          ) : (
+                            <strong>{selectedOrder.contact}</strong>
+                          )}
                         </p>
                         <p className="text-sky-200">
                           <span className="text-slate-400">Hạng mục:</span>{' '}

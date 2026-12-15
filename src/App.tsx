@@ -104,6 +104,7 @@ import {
   calculateOrderEstimate,
   calculatePollPercentages,
   calculateSkillShopEstimate,
+  composeJadeOrderIdea,
   consumeFortuneDraw,
   doesOrderServiceHavePrivacy,
   filterSamples,
@@ -320,6 +321,7 @@ export default function App() {
   const [orderClientName, setOrderClientName] = useState('');
   const [orderClientContact, setOrderClientContact] = useState('');
   const [orderMusicIdea, setOrderMusicIdea] = useState('');
+  const [orderExtraNote, setOrderExtraNote] = useState('');
   const [orderNeedPrivacy, setOrderNeedPrivacy] = useState(false);
   const [orderAgreedRules, setOrderAgreedRules] = useState(false);
   const [orderError, setOrderError] = useState('');
@@ -1738,7 +1740,7 @@ export default function App() {
       aspect: orderService === 'remake_skill' ? 'Theo mẫu' : orderAspect,
       codes: orderCodes,
       needPrivacy: effectiveOrderPrivacy,
-      idea: orderMusicIdea.trim(),
+      idea: composeJadeOrderIdea(orderMusicIdea, orderExtraNote),
       priceDisplay:
         exactOrderVnd >= 1000
           ? formatVnd(exactOrderVnd)
@@ -1812,7 +1814,7 @@ export default function App() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            content: `🏮 **ĐƠN THĨNH MẪU MỚI ${ticketWithId.ticketId}**\n• **Tên / @username:** ${ticketWithId.client}\n• **Tik / FB / Dis:** ${ticketWithId.contact}\n• **Hạng mục:** ${ticketWithId.serviceName} (x${ticketWithId.qty})\n• **Hình thức:** ${ticketWithId.vibe} • Khung ${ticketWithId.aspect}\n• **Mẫu chọn:** ${
+            content: `🏮 **ĐƠN THĨNH MẪU MỚI ${ticketWithId.ticketId}**\n• **Tên / @username:** ${ticketWithId.client}\n• **Liên kết TikTok:** ${ticketWithId.contact}\n• **Hạng mục:** ${ticketWithId.serviceName} (x${ticketWithId.qty})\n• **Hình thức:** ${ticketWithId.vibe} • Khung ${ticketWithId.aspect}\n• **Mẫu chọn:** ${
               ticketWithId.codes.join(', ') || 'Không có'
             }\n• **Tạm tính:** ~${ticketWithId.priceDisplay}\n• **Yêu cầu:** ${ticketWithId.idea}`,
           }),
@@ -3839,6 +3841,8 @@ export default function App() {
             setOrderClientContact={setOrderClientContact}
             orderMusicIdea={orderMusicIdea}
             setOrderMusicIdea={setOrderMusicIdea}
+            orderExtraNote={orderExtraNote}
+            setOrderExtraNote={setOrderExtraNote}
             orderNeedPrivacy={orderNeedPrivacy}
             setOrderNeedPrivacy={setOrderNeedPrivacy}
             orderAgreedRules={orderAgreedRules}

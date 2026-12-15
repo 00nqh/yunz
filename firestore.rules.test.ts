@@ -62,7 +62,7 @@ test('Dirty Dozen #6, #7, #8, #9: PII orders & private settings & sampleVault ar
   );
   assert.match(
     rulesText,
-    /match \/orders\/\{orderId\}[\s\S]*?'Edit theo yêu cầu', 'Nhập code'\][\s\S]*?incoming\(\)\.needPrivacy == false[\s\S]*?incoming\(\)\.needPrivacy == true[\s\S]*?incoming\(\)\.status == 'pending'/
+    /match \/orders\/\{orderId\}[\s\S]*?tiktok\\\\\.com[\s\S]*?'Edit theo yêu cầu', 'Nhập code'\][\s\S]*?incoming\(\)\.needPrivacy == false[\s\S]*?incoming\(\)\.needPrivacy == true[\s\S]*?incoming\(\)\.status == 'pending'/
   );
   assert.match(
     rulesText,

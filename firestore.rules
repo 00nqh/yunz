@@ -267,7 +267,7 @@ service cloud.firestore {
         && data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 32
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 60
         && data.client is string && data.client.size() >= 1 && data.client.size() <= 120
-        && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 160
+        && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 500
         && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 100
         && data.qty is int && data.qty >= 1 && data.qty <= 50
         && data.vibe is string && data.vibe.size() >= 1 && data.vibe.size() <= 80
@@ -454,6 +454,8 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(orderId)
         && isValidOrder(incoming(), orderId)
+        && incoming().client.matches('.*@[^\\s]+.*')
+        && incoming().contact.matches('^https?://([a-zA-Z0-9-]+\\.)*tiktok\\.com/[^\\s]+$')
         && (
           (incoming().serviceName in ['Edit theo yêu cầu', 'Nhập code'] && incoming().needPrivacy == false) ||
           (!(incoming().serviceName in ['Edit theo yêu cầu', 'Nhập code']) && incoming().needPrivacy == true)

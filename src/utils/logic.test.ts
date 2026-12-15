@@ -14,6 +14,7 @@ import {
   calculateOrderEstimate,
   calculatePollPercentages,
   calculateSkillShopEstimate,
+  composeJadeOrderIdea,
   consumeFortuneDraw,
   doesOrderServiceHavePrivacy,
   filterSamples,
@@ -27,6 +28,7 @@ import {
   isShowcaseCodeSample,
   isShowcaseSample,
   isValidExternalVideoUrl,
+  isValidTiktokAccountUrl,
   lookupOrders,
   matchesSampleCategory,
   normalizeSettings,
@@ -96,12 +98,36 @@ test('resolveOrderStyle adapts style options per service type', () => {
   assert.equal(resolveOrderStyle('edit_req', 'Múa ảnh'), 'Múa ảnh');
 });
 
-test('validateJadeOrder enforces all 3 required fields, @username, mandatory +10k Privacy fee, and seal agreement', () => {
+test('isValidTiktokAccountUrl and composeJadeOrderIdea validate TikTok links and optional notes', () => {
+  assert.equal(isValidTiktokAccountUrl('https://www.tiktok.com/@vandiep'), true);
+  assert.equal(isValidTiktokAccountUrl('https://tiktok.com/@van.diep_99?_t=8abc&_r=1'), true);
+  assert.equal(isValidTiktokAccountUrl('https://vt.tiktok.com/ZSjAbCdEf/'), true);
+  assert.equal(isValidTiktokAccountUrl('https://vm.tiktok.com/ZMkAbCdEf/'), true);
+
+  assert.equal(isValidTiktokAccountUrl(''), false);
+  assert.equal(isValidTiktokAccountUrl('Tik @vandiep'), false);
+  assert.equal(isValidTiktokAccountUrl('www.tiktok.com/@vandiep'), false);
+  assert.equal(isValidTiktokAccountUrl('https://facebook.com/vandiep'), false);
+  assert.equal(isValidTiktokAccountUrl('https://evil-tiktok.com/@vandiep'), false);
+  assert.equal(isValidTiktokAccountUrl('https://www.tiktok.com/'), false);
+
+  assert.equal(
+    composeJadeOrderIdea('https://tiktok.com/music/123', ''),
+    'https://tiktok.com/music/123'
+  );
+  assert.equal(
+    composeJadeOrderIdea('https://tiktok.com/music/123', 'Đổi màu lạnh'),
+    'Link nhạc: https://tiktok.com/music/123\nGhi chú: Đổi màu lạnh'
+  );
+});
+
+test('validateJadeOrder enforces @username, TikTok account URL, music link, conditional +10k Privacy fee, and seal agreement', () => {
+  const validTiktok = 'https://www.tiktok.com/@vandiep';
   assert.ok(
     validateJadeOrder({
       clientName: '',
-      clientContact: 'Tik @a',
-      musicIdea: 'link',
+      clientContact: validTiktok,
+      musicIdea: 'https://music.example',
       needPrivacy: true,
       agreedRules: true,
     })
@@ -109,9 +135,30 @@ test('validateJadeOrder enforces all 3 required fields, @username, mandatory +10
   assert.ok(
     validateJadeOrder({
       clientName: 'Vân không có a còng',
-      clientContact: 'Tik @a',
-      musicIdea: 'link',
+      clientContact: validTiktok,
+      musicIdea: 'https://music.example',
       needPrivacy: true,
+      agreedRules: true,
+    })
+  );
+  // Plain handle or non-TikTok URL must fail
+  assert.ok(
+    validateJadeOrder({
+      serviceId: 'edit_req',
+      clientName: 'Vân / @vandiep',
+      clientContact: 'Tik @vandiep',
+      musicIdea: 'https://music.example',
+      needPrivacy: false,
+      agreedRules: true,
+    })
+  );
+  assert.ok(
+    validateJadeOrder({
+      serviceId: 'edit_req',
+      clientName: 'Vân / @vandiep',
+      clientContact: 'https://facebook.com/vandiep',
+      musicIdea: 'https://music.example',
+      needPrivacy: false,
       agreedRules: true,
     })
   );
@@ -120,7 +167,7 @@ test('validateJadeOrder enforces all 3 required fields, @username, mandatory +10
     validateJadeOrder({
       serviceId: 'remake_skill',
       clientName: 'Vân / @vandiep',
-      clientContact: 'Tik @vandiep',
+      clientContact: validTiktok,
       musicIdea: 'https://music.example',
       needPrivacy: false,
       agreedRules: true,
@@ -130,7 +177,7 @@ test('validateJadeOrder enforces all 3 required fields, @username, mandatory +10
     validateJadeOrder({
       serviceId: 'edit_req',
       clientName: 'Vân / @vandiep',
-      clientContact: 'Tik @vandiep',
+      clientContact: validTiktok,
       musicIdea: 'https://music.example',
       needPrivacy: false,
       agreedRules: true,
@@ -141,7 +188,7 @@ test('validateJadeOrder enforces all 3 required fields, @username, mandatory +10
     validateJadeOrder({
       serviceId: 'input_code',
       clientName: 'Vân / @vandiep',
-      clientContact: 'Tik @vandiep',
+      clientContact: validTiktok,
       musicIdea: 'https://music.example',
       needPrivacy: false,
       agreedRules: true,
@@ -152,7 +199,7 @@ test('validateJadeOrder enforces all 3 required fields, @username, mandatory +10
     validateJadeOrder({
       serviceId: 'remake_skill',
       clientName: 'Vân / @vandiep',
-      clientContact: 'Tik @vandiep',
+      clientContact: validTiktok,
       musicIdea: 'https://music.example',
       needPrivacy: true,
       agreedRules: false,
@@ -162,7 +209,7 @@ test('validateJadeOrder enforces all 3 required fields, @username, mandatory +10
     validateJadeOrder({
       serviceId: 'remake_skill',
       clientName: 'Vân / @vandiep',
-      clientContact: 'Tik @vandiep',
+      clientContact: validTiktok,
       musicIdea: 'https://music.example',
       needPrivacy: true,
       agreedRules: true,
@@ -171,12 +218,23 @@ test('validateJadeOrder enforces all 3 required fields, @username, mandatory +10
   );
 });
 
-test('validateSkillShopOrder requires >= 1 skill, @username, contact, mandatory +10k Privacy fee, and seal', () => {
+test('validateSkillShopOrder requires >= 1 skill, @username, TikTok account URL, mandatory +10k Privacy fee, and seal', () => {
+  const validTiktok = 'https://www.tiktok.com/@linh';
   assert.ok(
     validateSkillShopOrder({
       selectedCount: 0,
       clientName: '@a',
-      clientContact: 'fb',
+      clientContact: validTiktok,
+      needPrivacy: true,
+      agreedRules: true,
+    })
+  );
+  // Non-TikTok contact string must fail validation
+  assert.ok(
+    validateSkillShopOrder({
+      selectedCount: 2,
+      clientName: 'Linh @linh',
+      clientContact: 'Dis linh#1',
       needPrivacy: true,
       agreedRules: true,
     })
@@ -186,7 +244,7 @@ test('validateSkillShopOrder requires >= 1 skill, @username, contact, mandatory 
     validateSkillShopOrder({
       selectedCount: 2,
       clientName: 'Linh @linh',
-      clientContact: 'Dis linh#1',
+      clientContact: validTiktok,
       needPrivacy: false,
       agreedRules: true,
     })
@@ -195,7 +253,7 @@ test('validateSkillShopOrder requires >= 1 skill, @username, contact, mandatory 
     validateSkillShopOrder({
       selectedCount: 2,
       clientName: 'Linh @linh',
-      clientContact: 'Dis linh#1',
+      clientContact: validTiktok,
       needPrivacy: true,
       agreedRules: true,
     }),

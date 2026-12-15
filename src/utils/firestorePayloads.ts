@@ -366,7 +366,7 @@ export function buildOrderFirestoreFields(order: OrderTicket, docId: string) {
     ticketId: truncateString(order.ticketId || '#NG-0000', 32) || '#NG-0000',
     date: truncateString(order.date || new Date().toLocaleString('vi-VN'), 60),
     client: truncateString(order.client, 120),
-    contact: truncateString(order.contact, 160),
+    contact: truncateString(order.contact, 500),
     serviceName: truncateString(order.serviceName || 'Thĩnh Mẫu', 100),
     qty: safeQty,
     vibe: truncateString(order.vibe || 'Múa skill', 80),

@@ -81,6 +81,8 @@ export interface PublicModalsProps {
   setOrderClientContact: (v: string) => void;
   orderMusicIdea: string;
   setOrderMusicIdea: (v: string) => void;
+  orderExtraNote: string;
+  setOrderExtraNote: (v: string) => void;
   orderNeedPrivacy: boolean;
   setOrderNeedPrivacy: (v: boolean) => void;
   orderAgreedRules: boolean;
@@ -175,6 +177,8 @@ export function PublicModals({
   setOrderClientContact,
   orderMusicIdea,
   setOrderMusicIdea,
+  orderExtraNote,
+  setOrderExtraNote,
   orderNeedPrivacy,
   setOrderNeedPrivacy,
   orderAgreedRules,
@@ -603,8 +607,8 @@ export function PublicModals({
                   <p className="text-white">
                     <strong>Tên / @username:</strong> {mintedTicket.client}
                   </p>
-                  <p className="text-white">
-                    <strong>Tik / FB / Dis:</strong> {mintedTicket.contact}
+                  <p className="text-white break-all">
+                    <strong>Liên kết TikTok:</strong> {mintedTicket.contact}
                   </p>
                   <p className="text-sky-200">
                     <strong>Hạng mục:</strong> {mintedTicket.serviceName} (x
@@ -616,7 +620,7 @@ export function PublicModals({
                       <strong>Mẫu chọn:</strong> {mintedTicket.codes.join(', ')}
                     </p>
                   )}
-                  <p className="text-slate-200 bg-black/35 p-2.5 rounded-xl">
+                  <p className="text-slate-200 bg-black/35 p-2.5 rounded-xl whitespace-pre-line">
                     {mintedTicket.idea}
                   </p>
                   {mintedTicket.needPrivacy && (
@@ -886,16 +890,17 @@ export function PublicModals({
                   </div>
                 )}
 
-                {/* 3 Ô BẮT BUỘC PHẢI ĐIỀN */}
-                <div className="space-y-2">
+                {/* CÁC Ô THÔNG TIN KHÁCH & GHI CHÚ */}
+                <div className="space-y-2.5">
                   <div>
                     <label
                       htmlFor="order-client-name"
-                      className="block text-slate-200 mb-1"
+                      className="block text-slate-200 font-medium mb-1"
                     >
                       Tên / @username{' '}
-                      <span className="text-rose-400">
-                        * (bắt buộc có @username)
+                      <span className="text-rose-500 font-bold">*</span>{' '}
+                      <span className="text-slate-400 text-[11px] font-normal">
+                        (bắt buộc có @username)
                       </span>
                     </label>
                     <input
@@ -911,17 +916,17 @@ export function PublicModals({
                   <div>
                     <label
                       htmlFor="order-client-contact"
-                      className="block text-slate-200 mb-1"
+                      className="block text-slate-200 font-medium mb-1"
                     >
-                      Tik / FB / Dis{' '}
-                      <span className="text-rose-400">* (bắt buộc)</span>
+                      Liên kết tài khoản TikTok{' '}
+                      <span className="text-rose-500 font-bold">*</span>
                     </label>
                     <input
                       id="order-client-contact"
-                      type="text"
+                      type="url"
                       value={orderClientContact}
                       onChange={(e) => setOrderClientContact(e.target.value)}
-                      placeholder="VD: Tik @vandiep / FB link / Dis username"
+                      placeholder="Ví dụ: https://www.tiktok.com/@username"
                       className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
                     />
                   </div>
@@ -929,17 +934,34 @@ export function PublicModals({
                   <div>
                     <label
                       htmlFor="order-music-idea"
-                      className="block text-slate-200 mb-1"
+                      className="block text-slate-200 font-medium mb-1"
                     >
-                      Dán link nhạc & mô tả{' '}
-                      <span className="text-rose-400">* (bắt buộc)</span>
+                      Dán link nhạc{' '}
+                      <span className="text-rose-500 font-bold">*</span>
                     </label>
-                    <textarea
+                    <input
                       id="order-music-idea"
-                      rows={2}
+                      type="text"
                       value={orderMusicIdea}
                       onChange={(e) => setOrderMusicIdea(e.target.value)}
-                      placeholder="Dán link nhạc (TikTok/Drive/SoundCloud...) kèm mô tả yêu cầu..."
+                      placeholder="Ví dụ: https://... (TikTok / Drive / SoundCloud...)"
+                      className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="order-extra-note"
+                      className="block text-slate-200 font-medium mb-1"
+                    >
+                      Ghi chú thêm
+                    </label>
+                    <textarea
+                      id="order-extra-note"
+                      rows={2}
+                      value={orderExtraNote}
+                      onChange={(e) => setOrderExtraNote(e.target.value)}
+                      placeholder="Ví dụ: Yêu cầu hoặc lưu ý cho chủ các, nếu không viết lưu ý thì chủ các sẽ không sửa"
                       className={`w-full rounded-2xl px-3.5 py-2 text-white outline-none border resize-none ${theme.subCardBg}`}
                     />
                   </div>
@@ -1099,8 +1121,8 @@ export function PublicModals({
                   <p className="text-white">
                     <strong>Tên / @username:</strong> {mintedTicket.client}
                   </p>
-                  <p className="text-white">
-                    <strong>Tik / FB / Dis:</strong> {mintedTicket.contact}
+                  <p className="text-white break-all">
+                    <strong>Liên kết TikTok:</strong> {mintedTicket.contact}
                   </p>
                   <div className="space-y-1">
                     <p className="text-[#fde68a] font-semibold">
@@ -1286,31 +1308,62 @@ export function PublicModals({
                   </span>
                 </div>
 
-                <div className="space-y-2">
-                  <input
-                    type="text"
-                    aria-label="Tên hoặc username mua skill"
-                    value={skillClientName}
-                    onChange={(e) => setSkillClientName(e.target.value)}
-                    placeholder="Tên / @username * (bắt buộc có @username)"
-                    className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
-                  />
-                  <input
-                    type="text"
-                    aria-label="Liên hệ Tik FB Dis mua skill"
-                    value={skillClientContact}
-                    onChange={(e) => setSkillClientContact(e.target.value)}
-                    placeholder="Tik / FB / Dis * (bắt buộc)"
-                    className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
-                  />
-                  <input
-                    type="text"
-                    aria-label="Ghi chú thêm cho đơn skill"
-                    value={skillClientNote}
-                    onChange={(e) => setSkillClientNote(e.target.value)}
-                    placeholder="Ghi chú thêm (eff / keyframe...)"
-                    className={`w-full rounded-full px-3.5 py-2 text-white outline-none border ${theme.subCardBg}`}
-                  />
+                <div className="space-y-2.5">
+                  <div>
+                    <label
+                      htmlFor="skill-client-name"
+                      className="block text-slate-200 font-medium mb-1"
+                    >
+                      Tên / @username{' '}
+                      <span className="text-rose-500 font-bold">*</span>{' '}
+                      <span className="text-slate-400 text-[11px] font-normal">
+                        (bắt buộc có @username)
+                      </span>
+                    </label>
+                    <input
+                      id="skill-client-name"
+                      type="text"
+                      value={skillClientName}
+                      onChange={(e) => setSkillClientName(e.target.value)}
+                      placeholder="VD: Vân / @vandiep"
+                      className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="skill-client-contact"
+                      className="block text-slate-200 font-medium mb-1"
+                    >
+                      Liên kết tài khoản TikTok{' '}
+                      <span className="text-rose-500 font-bold">*</span>
+                    </label>
+                    <input
+                      id="skill-client-contact"
+                      type="url"
+                      value={skillClientContact}
+                      onChange={(e) => setSkillClientContact(e.target.value)}
+                      placeholder="Ví dụ: https://www.tiktok.com/@username"
+                      className={`w-full rounded-full px-3.5 py-2.5 text-white outline-none border ${theme.subCardBg}`}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="skill-client-note"
+                      className="block text-slate-200 font-medium mb-1"
+                    >
+                      Ghi chú thêm
+                    </label>
+                    <input
+                      id="skill-client-note"
+                      type="text"
+                      value={skillClientNote}
+                      onChange={(e) => setSkillClientNote(e.target.value)}
+                      placeholder="Ghi chú thêm"
+                      className={`w-full rounded-full px-3.5 py-2 text-white outline-none border ${theme.subCardBg}`}
+                    />
+                  </div>
                 </div>
 
                 <label

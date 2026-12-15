@@ -335,7 +335,11 @@ export function downloadOrderTicketPng(
   };
 
   drawRow('Tên / @username:', mintedTicket.client);
-  drawRow('Tik / FB / Dis:', mintedTicket.contact, true);
+  const displayContact =
+    mintedTicket.contact.length > 36
+      ? `${mintedTicket.contact.slice(0, 35)}…`
+      : mintedTicket.contact;
+  drawRow('Liên kết TikTok:', displayContact, true);
   drawRow('Hạng mục:', `${mintedTicket.serviceName} (x${mintedTicket.qty})`);
   drawRow('Hình thức dựng:', `${mintedTicket.vibe} • Khung ${mintedTicket.aspect}`);
   drawRow(

@@ -186,6 +186,37 @@ export function resolveOrderStyle(
   return ORDER_STYLES.includes(orderStyle) ? orderStyle : ORDER_STYLES[0];
 }
 
+export function isValidTiktokAccountUrl(raw: string): boolean {
+  const clean = String(raw || '').trim();
+  if (!clean || clean.length > 500 || /\s/.test(clean)) return false;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isTiktokDomain =
+      host === 'tiktok.com' ||
+      (host.endsWith('.tiktok.com') &&
+        /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.tiktok\.com$/.test(host));
+    if (!isTiktokDomain) return false;
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return cleanPath.length > 1;
+  } catch {
+    return false;
+  }
+}
+
+export function composeJadeOrderIdea(
+  musicLink: string,
+  extraNote?: string
+): string {
+  const cleanMusic = String(musicLink || '').trim();
+  const cleanNote = String(extraNote || '').trim();
+  if (!cleanNote) return cleanMusic;
+  return `Link nhạc: ${cleanMusic}\nGhi chú: ${cleanNote}`;
+}
+
 export interface JadeOrderValidationInput {
   serviceId?: OrderServiceId;
   clientName: string;
@@ -202,11 +233,14 @@ export function validateJadeOrder(
   const cleanContact = input.clientContact.trim();
   const cleanIdea = input.musicIdea.trim();
 
-  if (!cleanName || !cleanContact || !cleanIdea) {
-    return '⚠️ Vui lòng điền đầy đủ cả 3 mục: Tên / @username, Tik / FB / Dis và Link nhạc & mô tả!';
+  if (!cleanName || !/@\S+/.test(cleanName)) {
+    return '⚠️ Mục Tên / @username * bắt buộc phải điền kèm @username (VD: Vân / @vandiep)!';
   }
-  if (!/@\S+/.test(cleanName)) {
-    return '⚠️ Mục Tên / @username bắt buộc phải có @username (VD: Vân / @vandiep)!';
+  if (!cleanContact || !isValidTiktokAccountUrl(cleanContact)) {
+    return '⚠️ Mục Liên kết tài khoản TikTok * bắt buộc phải có dạng liên kết TikTok (ví dụ: https://www.tiktok.com/@username)!';
+  }
+  if (!cleanIdea) {
+    return '⚠️ Vui lòng dán link nhạc ở mục Dán link nhạc *!';
   }
   const requiresPrivacy = doesOrderServiceHavePrivacy(
     input.serviceId ?? 'remake_skill'
@@ -237,10 +271,10 @@ export function validateSkillShopOrder(
   const cleanName = input.clientName.trim();
   const cleanContact = input.clientContact.trim();
   if (!cleanName || !/@\S+/.test(cleanName)) {
-    return '⚠️ Mục Tên / @username bắt buộc phải điền kèm @username!';
+    return '⚠️ Mục Tên / @username * bắt buộc phải điền kèm @username (VD: Vân / @vandiep)!';
   }
-  if (!cleanContact) {
-    return '⚠️ Vui lòng điền thông tin liên hệ Tik / FB / Dis!';
+  if (!cleanContact || !isValidTiktokAccountUrl(cleanContact)) {
+    return '⚠️ Dòng thứ 2 bắt buộc phải dán đúng liên kết tài khoản TikTok (ví dụ: https://www.tiktok.com/@username)!';
   }
   if (!input.needPrivacy) {
     return '⚠️ Bắt buộc phải tích chọn mục "+Phí Privacy chống leak (+10k)" trước khi thanh toán!';
