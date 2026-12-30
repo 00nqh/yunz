@@ -320,6 +320,7 @@ export function buildPollFirestoreFields(poll: SkillPoll) {
     rightAspect: sanitizeAspect(poll.rightAspect),
     leftVideoUrl: sanitizeExternalUrl(poll.leftVideoUrl, 1500),
     rightVideoUrl: sanitizeExternalUrl(poll.rightVideoUrl, 1500),
+    enabled: poll.enabled !== false,
   };
 }
 

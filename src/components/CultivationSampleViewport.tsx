@@ -2,8 +2,12 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Lock, Volume2, VolumeX } from 'lucide-react';
 import type { SampleScene } from '../types';
 import {
+  CLOUDINARY_TRANSFORM_BYPASS_EVENT,
   deriveCloudinaryOptimizedVideoUrl,
   deriveCloudinaryVideoPosterUrl,
+  extractCloudinaryCloudName,
+  isCloudinaryVideoTransformBypassed,
+  markCloudinaryVideoTransformFailed,
 } from '../utils/cloudinaryUpload';
 import { loadMediaBlob, safeRevokeObjectUrl } from '../utils/storage';
 import {
@@ -46,39 +50,69 @@ export function CultivationSampleViewport({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const triedOptimizedFallbackRef = useRef(false);
 
   const externalUrl = videoUrl || sample?.videoUrl || '';
-  const isCompactMobile =
-    typeof window !== 'undefined' && window.innerWidth < 768;
-  const targetPreviewWidth = enableAudio ? 640 : isCompactMobile ? 320 : 480;
   const optimizedExternalUrl = externalUrl
-    ? deriveCloudinaryOptimizedVideoUrl(externalUrl, targetPreviewWidth)
+    ? deriveCloudinaryOptimizedVideoUrl(externalUrl, 360)
     : '';
   const fallbackPosterUrl =
-    sample?.thumbUrl || deriveCloudinaryVideoPosterUrl(externalUrl);
+    sample?.thumbUrl ||
+    (externalUrl && !isCloudinaryVideoTransformBypassed(externalUrl)
+      ? deriveCloudinaryVideoPosterUrl(externalUrl)
+      : '');
   const resolvedIdbVideoKey =
     idbVideoKey || (sample?.hasIdbVideo && sample?.id ? `video_${sample.id}` : '');
   const resolvedIdbThumbKey =
     idbThumbKey || (sample?.hasIdbThumb && sample?.id ? `thumb_${sample.id}` : '');
   const hasRealVideo = Boolean(externalUrl || resolvedIdbVideoKey);
-  const canRequestPlayback = hasRealVideo && !locked;
 
   const [inView, setInView] = useState(enableAudio);
-  const [canPlayVideo, setCanPlayVideo] = useState(
-    enableAudio && canRequestPlayback
-  );
   const [useRawFallback, setUseRawFallback] = useState(false);
+  const [rawExternalFailed, setRawExternalFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const [isAudioMuted, setIsAudioMuted] = useState(!enableAudio);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [activeBlobUrl, setActiveBlobUrl] = useState('');
   const [thumbUrl, setThumbUrl] = useState('');
+  const [thumbBroken, setThumbBroken] = useState(false);
+
+  const canStillPlayRealVideo =
+    Boolean(resolvedIdbVideoKey) || (Boolean(externalUrl) && !rawExternalFailed);
+  const canRequestPlayback = hasRealVideo && canStillPlayRealVideo && !locked;
+  const [canPlayVideo, setCanPlayVideo] = useState(
+    enableAudio && canRequestPlayback
+  );
 
   useEffect(() => {
     setIsAudioMuted(!enableAudio);
     setAudioBlocked(false);
-    setUseRawFallback(false);
+    setUseRawFallback(
+      Boolean(externalUrl && isCloudinaryVideoTransformBypassed(externalUrl))
+    );
+    setRawExternalFailed(false);
+    triedOptimizedFallbackRef.current = false;
   }, [enableAudio, sample?.id, externalUrl]);
+
+  useEffect(() => {
+    if (!externalUrl || typeof window === 'undefined') return;
+    const cloud = extractCloudinaryCloudName(externalUrl);
+    if (!cloud) return;
+    const onBypass = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ cloud?: string }>).detail;
+      if (detail?.cloud === cloud) {
+        setUseRawFallback(true);
+      }
+    };
+    window.addEventListener(CLOUDINARY_TRANSFORM_BYPASS_EVENT, onBypass);
+    return () => {
+      window.removeEventListener(CLOUDINARY_TRANSFORM_BYPASS_EVENT, onBypass);
+    };
+  }, [externalUrl]);
+
+  useEffect(() => {
+    setThumbBroken(false);
+  }, [thumbUrl]);
 
   // Observe viewport intersection for both real videos and procedural canvases
   useEffect(() => {
@@ -120,7 +154,7 @@ export function CultivationSampleViewport({
       (entries) => {
         const entry = entries[0];
         if (!entry) return;
-        const visible = entry.isIntersecting && entry.intersectionRatio > 0.05;
+        const visible = entry.isIntersecting && entry.intersectionRatio > 0.02;
         setInView(visible);
         if (canRequestPlayback) {
           sharedVideoCoordinator.setVisibility(
@@ -130,7 +164,7 @@ export function CultivationSampleViewport({
           );
         }
       },
-      { threshold: [0, 0.15, 0.5, 0.85], rootMargin: '180px 0px' }
+      { threshold: [0, 0.05, 0.25, 0.5, 0.85], rootMargin: '48px 0px' }
     );
 
     observer.observe(el);
@@ -174,7 +208,11 @@ export function CultivationSampleViewport({
   // Load IndexedDB video Blob ONLY while granted an active playback slot;
   // immediately revoke ObjectURL when leaving view or exceeding the concurrency cap
   useEffect(() => {
-    if (!canPlayVideo || !resolvedIdbVideoKey || externalUrl) {
+    if (
+      !canPlayVideo ||
+      !resolvedIdbVideoKey ||
+      (externalUrl && !rawExternalFailed)
+    ) {
       setActiveBlobUrl((prev) => {
         safeRevokeObjectUrl(prev);
         return '';
@@ -197,33 +235,54 @@ export function CultivationSampleViewport({
       safeRevokeObjectUrl(createdUrl);
       setActiveBlobUrl('');
     };
-  }, [canPlayVideo, resolvedIdbVideoKey, externalUrl]);
+  }, [canPlayVideo, resolvedIdbVideoKey, externalUrl, rawExternalFailed]);
 
-  const resolvedExternalSrc = useRawFallback
+  const effectiveThumbUrl = thumbBroken ? '' : thumbUrl;
+  const resolvedExternalSrc = rawExternalFailed
+    ? ''
+    : useRawFallback
     ? externalUrl
     : optimizedExternalUrl || externalUrl;
   const activeVideoSrc = canPlayVideo ? resolvedExternalSrc || activeBlobUrl : '';
+  const showProceduralFallback =
+    !hasRealVideo ||
+    (rawExternalFailed && !resolvedIdbVideoKey && !effectiveThumbUrl);
 
   useEffect(() => {
     setVideoReady(false);
   }, [activeVideoSrc]);
 
-  // Explicitly manage Safari video element playback & decoder release
+  // Explicitly manage iOS Safari video element playback, interaction resume & safe decoder release
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !activeVideoSrc) return;
 
     let cancelled = false;
-    const tryPlay = () => {
-      v.muted = !enableAudio;
+    const ensureAttributesAndPlay = () => {
+      if (cancelled) return;
+      v.playsInline = true;
+      v.setAttribute('playsinline', '');
+      v.setAttribute('webkit-playsinline', '');
+      if (!enableAudio) {
+        v.defaultMuted = true;
+        v.muted = true;
+        v.setAttribute('muted', '');
+      } else {
+        v.muted = isAudioMuted;
+      }
+      if (v.getAttribute('src') !== activeVideoSrc) {
+        v.setAttribute('src', activeVideoSrc);
+        v.load();
+      }
+      if (!v.paused) return;
       const p = v.play();
       if (p && typeof p.catch === 'function') {
         p.catch(() => {
           if (cancelled) return;
           if (enableAudio) {
-            // Fallback to muted playback if Safari/Chrome blocks unmuted autoplay,
-            // and expose the tap-to-unmute control.
+            v.defaultMuted = true;
             v.muted = true;
+            v.setAttribute('muted', '');
             setIsAudioMuted(true);
             setAudioBlocked(true);
             const mutedPlay = v.play();
@@ -235,15 +294,47 @@ export function CultivationSampleViewport({
       }
     };
 
-    tryPlay();
+    ensureAttributesAndPlay();
+
+    const handleUserResume = () => {
+      if (!cancelled && v.isConnected && v.paused && v.readyState >= 1) {
+        ensureAttributesAndPlay();
+      }
+    };
+    const handleVisibilityResume = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        handleUserResume();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('touchstart', handleUserResume, { passive: true });
+      window.addEventListener('pointerdown', handleUserResume, { passive: true });
+      window.addEventListener('scroll', handleUserResume, { passive: true });
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityResume);
+    }
 
     return () => {
       cancelled = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('touchstart', handleUserResume);
+        window.removeEventListener('pointerdown', handleUserResume);
+        window.removeEventListener('scroll', handleUserResume);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityResume);
+      }
       v.pause();
-      v.removeAttribute('src');
-      v.load();
+      // CRITICAL: Only strip `src` when the <video> node has actually unmounted;
+      // stripping `src` on a still-mounted <video> wipes out React's newly updated fallback URL!
+      if (!v.isConnected) {
+        v.removeAttribute('src');
+        v.load();
+      }
     };
-  }, [activeVideoSrc, enableAudio]);
+  }, [activeVideoSrc, enableAudio, isAudioMuted]);
 
   const handleToggleAudio = () => {
     const v = videoRef.current;
@@ -260,7 +351,7 @@ export function CultivationSampleViewport({
 
   // Procedural demo canvas (only runs RAF while visible in viewport and unlocked)
   useEffect(() => {
-    if (hasRealVideo) return;
+    if (!showProceduralFallback) return;
     const cvs = canvasRef.current;
     if (!cvs) return;
     const ctx = cvs.getContext('2d');
@@ -414,7 +505,7 @@ export function CultivationSampleViewport({
     return () => {
       if (raf !== null) cancelAnimationFrame(raf);
     };
-  }, [hasRealVideo, inView, locked, sample?.duration, sample?.scene]);
+  }, [showProceduralFallback, inView, locked, sample?.duration, sample?.scene]);
 
   return (
     <div
@@ -423,22 +514,23 @@ export function CultivationSampleViewport({
       data-video-active={activeVideoSrc ? 'true' : 'false'}
       className="relative w-full h-full bg-black overflow-hidden flex items-center justify-center"
     >
-      {hasRealVideo ? (
+      {!showProceduralFallback ? (
         <>
-          {thumbUrl ? (
-            <img
-              src={thumbUrl}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              className={`absolute inset-0 w-full h-full object-cover ${
-                locked ? 'opacity-25' : ''
-              }`}
-            />
-          ) : (
-            !activeVideoSrc && (
+          {!videoReady &&
+            (effectiveThumbUrl ? (
+              <img
+                src={effectiveThumbUrl}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onError={() => setThumbBroken(true)}
+                className={`absolute inset-0 w-full h-full object-cover ${
+                  locked ? 'opacity-25' : ''
+                }`}
+              />
+            ) : (
               <div
-                className={`w-full h-full bg-gradient-to-b from-[#1a0d17] via-[#120811] to-[#26111c] flex flex-col items-center justify-center p-2 text-center ${
+                className={`absolute inset-0 w-full h-full bg-gradient-to-b from-[#1e0f1a] via-[#120811] to-[#28111d] flex flex-col items-center justify-center p-2 text-center ${
                   locked ? 'opacity-25' : ''
                 }`}
               >
@@ -446,19 +538,36 @@ export function CultivationSampleViewport({
                   ▶
                 </span>
               </div>
-            )
-          )}
+            ))}
 
           {activeVideoSrc && (
             <>
               <video
-                ref={videoRef}
+                key={activeVideoSrc}
+                ref={(el) => {
+                  videoRef.current = el;
+                  if (el && (!enableAudio || isAudioMuted)) {
+                    el.defaultMuted = true;
+                    el.muted = true;
+                  }
+                }}
                 src={activeVideoSrc}
                 autoPlay
                 loop
                 muted={enableAudio ? isAudioMuted : true}
                 playsInline
                 preload="auto"
+                onLoadedMetadata={(e) => {
+                  if (!effectiveThumbUrl) {
+                    setVideoReady(true);
+                  }
+                  const v = e.currentTarget;
+                  if (v.paused) {
+                    v.muted = !enableAudio ? true : isAudioMuted;
+                    const p = v.play();
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                  }
+                }}
                 onLoadedData={(e) => {
                   setVideoReady(true);
                   const v = e.currentTarget;
@@ -469,6 +578,15 @@ export function CultivationSampleViewport({
                   }
                 }}
                 onCanPlay={(e) => {
+                  setVideoReady(true);
+                  const v = e.currentTarget;
+                  if (v.paused) {
+                    v.muted = !enableAudio ? true : isAudioMuted;
+                    const p = v.play();
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                  }
+                }}
+                onCanPlayThrough={(e) => {
                   setVideoReady(true);
                   const v = e.currentTarget;
                   if (v.paused) {
@@ -489,12 +607,16 @@ export function CultivationSampleViewport({
                     optimizedExternalUrl &&
                     optimizedExternalUrl !== externalUrl
                   ) {
+                    triedOptimizedFallbackRef.current = true;
+                    markCloudinaryVideoTransformFailed(externalUrl);
                     setUseRawFallback(true);
+                  } else if (externalUrl && !rawExternalFailed) {
+                    setRawExternalFailed(true);
                   }
                 }}
                 onClick={enableAudio ? handleToggleAudio : undefined}
                 className={`absolute inset-0 w-full h-full object-cover ${
-                  videoReady || !thumbUrl ? 'opacity-100' : 'opacity-0'
+                  videoReady || !effectiveThumbUrl ? 'opacity-100' : 'opacity-0'
                 } ${enableAudio ? 'cursor-pointer' : ''}`}
               />
               {enableAudio && (

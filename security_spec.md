@@ -7,7 +7,7 @@
 4. **Immutable Audit Fields & Server Timestamps**: `createdAt` must equal `request.time` on create and remain immutable on update. `updatedAt` must equal `request.time` on every write.
 5. **Bounded Public Interactions**:
    - Sample likes may only update `['likes', 'updatedAt']` by exactly `+1` or `-1` (never below `0`).
-   - Poll votes may only update `['leftVotes', 'rightVotes', 'updatedAt']` incrementing exactly ONE side by `+1`.
+   - Poll votes may only update `['leftVotes', 'rightVotes', 'updatedAt']` incrementing exactly ONE side by `+1`, and only while the poll is enabled (`!('enabled' in existing()) || existing().enabled == true`). Only `isAdmin()` may toggle `enabled`.
    - Terminal order states (`completed` or `cancelled`) cannot be modified by non-admins.
 6. **Path ID Hardening**: Every single-document path variable (`sampleId`, `pollId`, `noteId`, `orderId`, `trackId`, `uid`, `sessionId`) must satisfy `isValidId()` (`^[a-zA-Z0-9_\-]+$`, `<= 128` chars), and document `id` fields must match their path variable.
 7. **ZaloPay Rejection Invariant**: `/paymentSessions/{sessionId}` allows `status in ['pending', 'paid', 'expired', 'rejected_zalopay']`, and strictly enforces `(data.status != 'rejected_zalopay' || data.deliveredItems.size() == 0)` so rejected ZaloPay transfers never contain unlocked codes.

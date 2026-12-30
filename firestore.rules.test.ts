@@ -44,7 +44,7 @@ test('Dirty Dozen #1 & #2: enforces email_verified == true and blocks client wri
   );
 });
 
-test('Dirty Dozen #4 & #5: sample likes and poll votes use strict affectedKeys().hasOnly and +/-1 delta', () => {
+test('Dirty Dozen #4 & #5: sample likes and poll votes use strict affectedKeys().hasOnly, +/-1 delta, and block votes when poll is disabled', () => {
   assert.match(
     rulesText,
     /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['likes', 'updatedAt'\]\)/
@@ -52,6 +52,14 @@ test('Dirty Dozen #4 & #5: sample likes and poll votes use strict affectedKeys()
   assert.match(
     rulesText,
     /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['leftVotes', 'rightVotes', 'updatedAt'\]\)/
+  );
+  assert.match(
+    rulesText,
+    /\(!\('enabled' in data\) \|\| data\.enabled is bool\)/
+  );
+  assert.match(
+    rulesText,
+    /\(!\('enabled' in existing\(\)\) \|\| existing\(\)\.enabled == true\)/
   );
 });
 

@@ -21,6 +21,7 @@ import {
   isBankPaymentConfigured,
   VIETNAM_BANKS,
 } from '../utils/payment';
+import { isCloudinaryUrlOnDifferentCloud } from '../utils/cloudinaryUpload';
 import type {
   AspectRatioOption,
   CustomTrackRecord,
@@ -95,6 +96,8 @@ export interface AdminModalsProps {
   onPurgeDemos: () => void;
   onStartEditSample: (s: SampleItem) => void;
   onQuickUpdateSamplePrice: (s: SampleItem, rawPrice: string) => Promise<void> | void;
+  onQuickReplaceSampleVideo: (s: SampleItem, file: File) => Promise<void> | void;
+  replacingVideoId: string | null;
   onDeleteSample: (s: SampleItem) => void;
 
   // Poll config
@@ -116,6 +119,9 @@ export interface AdminModalsProps {
     e: React.ChangeEvent<HTMLInputElement>
   ) => void;
   onSavePollConfig: (startNewRound: boolean) => void;
+  pollEnabled: boolean;
+  togglingPollEnabled: boolean;
+  onTogglePollEnabled: (nextEnabled: boolean) => void;
 
   // Music manager
   pendingTrackFileName: string;
@@ -141,6 +147,8 @@ export interface AdminModalsProps {
   cloudinaryConfigured: boolean;
   localUnsyncedCount: number;
   hasUnsyncedPollVideos: boolean;
+  otherCloudSampleCount: number;
+  hasOtherCloudPollVideos: boolean;
   bulkSyncing: boolean;
   bulkSyncProgress: {
     current: number;
@@ -150,6 +158,8 @@ export interface AdminModalsProps {
     failed: number;
   } | null;
   onStartBulkCloudSync: () => void;
+  onStartCloudToCloudMigration: () => void;
+  onBatchAutoMatchAlbumVideos: (files: File[]) => void;
   onCancelBulkCloudSync: () => void;
   savingPoll: boolean;
 
@@ -213,6 +223,8 @@ export function AdminModals({
   onPurgeDemos,
   onStartEditSample,
   onQuickUpdateSamplePrice,
+  onQuickReplaceSampleVideo,
+  replacingVideoId,
   onDeleteSample,
   pollTitleDraft,
   setPollTitleDraft,
@@ -229,6 +241,9 @@ export function AdminModals({
   pollVideoUrls,
   onPickPollAlbumVideo,
   onSavePollConfig,
+  pollEnabled,
+  togglingPollEnabled,
+  onTogglePollEnabled,
   pendingTrackFileName,
   newTrackTitle,
   setNewTrackTitle,
@@ -248,9 +263,13 @@ export function AdminModals({
   cloudinaryConfigured,
   localUnsyncedCount,
   hasUnsyncedPollVideos,
+  otherCloudSampleCount,
+  hasOtherCloudPollVideos,
   bulkSyncing,
   bulkSyncProgress,
   onStartBulkCloudSync,
+  onStartCloudToCloudMigration,
+  onBatchAutoMatchAlbumVideos,
   onCancelBulkCloudSync,
   savingPoll,
   settingsDraft,
@@ -914,6 +933,96 @@ export function AdminModals({
                   </div>
                 )}
 
+                {cloudinaryConfigured &&
+                  (otherCloudSampleCount > 0 || hasOtherCloudPollVideos) && (
+                    <div className="rounded-2xl p-3 bg-sky-950/55 border border-sky-400/40 space-y-2.5">
+                      <p className="font-bold text-sky-200">
+                        ⚡ Tự Động Nhận Diện &amp; Thay Hàng Loạt Video Sang Cloud Mới (
+                        {settings.cloudinaryCloudName})
+                      </p>
+                      <p className="text-[11px] text-slate-200 leading-relaxed">
+                        Còn <strong>{otherCloudSampleCount}</strong> mẫu đang ở
+                        Cloud cũ (giữ nguyên tên, giá &amp; kho code tự động). Nếu
+                        Cloud cũ đã bị khoá vượt hạn mức, bạn <strong>không cần tìm từng video</strong>:
+                      </p>
+                      <div className="rounded-xl p-2 bg-emerald-950/60 border border-emerald-400/35 text-[11px] text-emerald-100 leading-relaxed">
+                        📱 <strong>Mẹo iPhone siêu nhanh:</strong> Bấm nút xanh lá
+                        dưới &rarr; <strong>Thư viện ảnh</strong> &rarr; bấm tab{' '}
+                        <strong>Bộ sưu tập / Video</strong> (tự ẩn sạch mọi bức ảnh,
+                        chỉ hiện video) &rarr; dùng tay <strong>vuốt chọn 1 lúc 50–100 video</strong>{' '}
+                        (lẫn video cá nhân khác cũng không sao, web tự nhận diện đúng
+                        tên + độ dài mẫu để ghép và tự bỏ qua video thừa!).
+                      </div>
+                      {bulkSyncing && bulkSyncProgress && (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-sky-200">
+                            <span className="truncate">
+                              {bulkSyncProgress.label}
+                            </span>
+                            <span className="shrink-0 font-mono">
+                              {bulkSyncProgress.current}/{bulkSyncProgress.total}
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full bg-black/50 overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-400 transition-all duration-300"
+                              style={{
+                                width: `${Math.min(
+                                  100,
+                                  Math.round(
+                                    (bulkSyncProgress.current /
+                                      Math.max(1, bulkSyncProgress.total)) *
+                                      100
+                                  )
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      {bulkSyncing ? (
+                        <button
+                          type="button"
+                          onClick={onCancelBulkCloudSync}
+                          className="w-full py-2 rounded-full bg-amber-600/80 text-white font-bold cursor-pointer"
+                        >
+                          ⏸ Tạm Dừng (Các mẫu đã chuyển xong vẫn giữ nguyên)
+                        </button>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {otherCloudSampleCount > 0 && (
+                            <label className="block w-full py-2.5 px-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-center font-bold cursor-pointer shadow-lg">
+                              ⚡ Chọn Nhiều Video Từ Album — Tự Ghép Đúng Mẫu (
+                              {otherCloudSampleCount} mẫu)
+                              <input
+                                type="file"
+                                accept="video/*"
+                                multiple
+                                className="hidden"
+                                onChange={(e) => {
+                                  const picked = Array.from(
+                                    e.target.files || []
+                                  );
+                                  e.target.value = '';
+                                  if (picked.length > 0) {
+                                    onBatchAutoMatchAlbumVideos(picked);
+                                  }
+                                }}
+                              />
+                            </label>
+                          )}
+                          <button
+                            type="button"
+                            onClick={onStartCloudToCloudMigration}
+                            className="w-full py-2 rounded-full bg-sky-700/80 hover:bg-sky-600 text-sky-100 text-[11px] font-semibold cursor-pointer"
+                          >
+                            🔄 Hoặc thử sao chép trực tiếp từ Cloud cũ (nếu Cloud cũ còn mở)
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                 <div className="rounded-2xl p-3 bg-rose-950/50 border border-rose-400/35 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-rose-100">
                     Xoá nhanh các mẫu Demo mặc định:
@@ -952,6 +1061,16 @@ export function AdminModals({
                       sanitizeSamplePrice(s.price);
                     const isSavingPrice = savingPriceId === s.id;
 
+                    const isOnOldCloud = Boolean(
+                      cloudinaryConfigured &&
+                        s.videoUrl &&
+                        isCloudinaryUrlOnDifferentCloud(
+                          s.videoUrl,
+                          settings.cloudinaryCloudName
+                        )
+                    );
+                    const isReplacingThisVideo = replacingVideoId === s.id;
+
                     return (
                       <div
                         key={s.id}
@@ -962,17 +1081,62 @@ export function AdminModals({
                             <p className="font-bold text-white truncate">
                               {s.code} • {s.title}
                             </p>
-                            <p className="text-[10px] text-slate-400">
-                              {s.category} •{' '}
-                              {s.codeType === 'none'
-                                ? 'Chỉ trưng bày'
-                                : s.codeType === 'vip_locked'
-                                ? '🔒 VIP'
-                                : '🎲 Có code'}{' '}
-                              • {s.isCloudSynced ? '☁️ Đám mây' : '📱 Cục bộ'}
+                            <p className="text-[10px] text-slate-400 flex items-center gap-1 flex-wrap">
+                              <span>
+                                {s.category} •{' '}
+                                {s.codeType === 'none'
+                                  ? 'Chỉ trưng bày'
+                                  : s.codeType === 'vip_locked'
+                                  ? '🔒 VIP'
+                                  : '🎲 Có code'}
+                              </span>
+                              <span>•</span>
+                              {isOnOldCloud ? (
+                                <span className="text-amber-300 font-semibold">
+                                  ⚠️ Cloud cũ
+                                </span>
+                              ) : s.videoUrl ? (
+                                <span className="text-emerald-300 font-semibold">
+                                  ✓ Cloud mới
+                                </span>
+                              ) : (
+                                <span>
+                                  {s.isCloudSynced ? '☁️ Đám mây' : '📱 Cục bộ'}
+                                </span>
+                              )}
                             </p>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            <label
+                              aria-label={`Thay video nhanh cho mẫu ${s.code}`}
+                              className={`px-2.5 h-8 rounded-full text-[10px] font-bold inline-flex items-center gap-1 transition ${
+                                isReplacingThisVideo
+                                  ? 'bg-amber-600/40 text-amber-100 opacity-75 cursor-wait'
+                                  : isOnOldCloud
+                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer shadow'
+                                  : 'bg-white/10 hover:bg-white/20 text-sky-200 cursor-pointer'
+                              }`}
+                            >
+                              <Upload className="w-3 h-3" />
+                              <span>
+                                {isReplacingThisVideo
+                                  ? 'Đang tải...'
+                                  : 'Thay video'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="video/*"
+                                disabled={Boolean(replacingVideoId)}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) {
+                                    void onQuickReplaceSampleVideo(s, f);
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                            </label>
                             <button
                               type="button"
                               aria-label={`Sửa mẫu ${s.code}`}
@@ -1051,6 +1215,49 @@ export function AdminModals({
             {/* TAB 3: VOTE SKILL */}
             {studioTab === 'poll' && (
               <div className="space-y-3 text-xs">
+                <div
+                  className={`rounded-2xl p-3 border flex items-center justify-between gap-3 ${
+                    pollEnabled
+                      ? 'bg-emerald-950/50 border-emerald-400/40'
+                      : 'bg-slate-900/75 border-white/15'
+                  }`}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p
+                      className={`font-bold text-xs ${
+                        pollEnabled ? 'text-emerald-200' : 'text-slate-200'
+                      }`}
+                    >
+                      {pollEnabled
+                        ? '🟢 Đài Bình Chọn: Đang bật trên trang chủ'
+                        : '⚪ Đài Bình Chọn: Đang tắt (đã ẩn khỏi trang chủ)'}
+                    </p>
+                    <p className="text-[11px] text-slate-300 leading-snug">
+                      {pollEnabled
+                        ? 'Tắt đi thì toàn bộ mục bình chọn sẽ biến mất khỏi trang chủ (số phiếu & video vẫn được giữ nguyên).'
+                        : 'Đài bình chọn hiện không hiển thị với khách. Bấm Bật lại bất cứ lúc nào để mở lại trên trang chủ.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={pollEnabled}
+                    disabled={togglingPollEnabled}
+                    onClick={() => onTogglePollEnabled(!pollEnabled)}
+                    className={`px-4 py-2 rounded-full font-bold text-xs shrink-0 transition cursor-pointer disabled:opacity-50 ${
+                      pollEnabled
+                        ? 'bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-300/40'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-300/50 shadow-lg'
+                    }`}
+                  >
+                    {togglingPollEnabled
+                      ? 'Đang lưu...'
+                      : pollEnabled
+                      ? 'Tắt Đài'
+                      : 'Bật Đài'}
+                  </button>
+                </div>
+
                 <p className="text-[11px] text-[#fde68a]">
                   Chọn trực tiếp 2 video từ Album thiết bị cho Đài Bình Chọn
                   Skill:
@@ -1589,17 +1796,19 @@ export function AdminModals({
                               key={`${item.rawLabel}_${idx}`}
                               className="rounded-xl p-2 bg-black/40 border border-white/10 flex items-center gap-2.5"
                             >
-                              {item.sample?.thumbUrl ? (
-                                <img
-                                  src={item.sample.thumbUrl}
-                                  alt={item.title}
-                                  className="w-10 h-14 rounded-lg object-cover bg-black shrink-0 border border-white/10"
-                                />
-                              ) : (
-                                <div className="w-10 h-14 rounded-lg bg-[#2a1019] border border-[#e6be70]/40 flex items-center justify-center text-[10px] font-mono font-bold text-[#fde68a] shrink-0">
-                                  {item.code}
-                                </div>
-                              )}
+                              <div className="relative w-10 h-14 rounded-lg bg-[#2a1019] border border-[#e6be70]/40 flex items-center justify-center text-[10px] font-mono font-bold text-[#fde68a] shrink-0 overflow-hidden">
+                                <span>{item.code}</span>
+                                {item.sample?.thumbUrl && (
+                                  <img
+                                    src={item.sample.thumbUrl}
+                                    alt=""
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = 'none';
+                                    }}
+                                    className="absolute inset-0 w-full h-full object-cover bg-black"
+                                  />
+                                )}
+                              </div>
                               <div className="min-w-0 flex-1 space-y-0.5">
                                 <p className="font-bold text-[#fff7e8] text-xs truncate">
                                   <span className="font-mono text-[#fde68a] mr-1">
@@ -1951,6 +2160,116 @@ export function AdminModals({
                       />
                     </div>
                   </div>
+
+                  <div className="rounded-xl p-2.5 bg-black/40 border border-emerald-400/25 text-[11px] text-slate-200 space-y-1.5 leading-relaxed">
+                    <p>
+                      💡 <strong className="text-emerald-200">Đổi Cloud mới KHÔNG mất video cũ:</strong>{' '}
+                      Mỗi mẫu cũ đã lưu sẵn link riêng trên Firebase. Khi bạn tạo tài
+                      khoản Cloudinary mới, điền <strong>Cloud Name</strong> +{' '}
+                      <strong>Upload Preset (Unsigned)</strong> mới rồi bấm{' '}
+                      <strong>Lưu Toàn Bộ Tuỳ Chỉnh</strong>, video cũ vẫn giữ nguyên,
+                      còn video đăng mới sẽ tải lên Cloud mới.
+                    </p>
+                    {(settingsDraft.cloudinaryCloudName || '').trim() !==
+                      (settings.cloudinaryCloudName || '').trim() &&
+                      (settingsDraft.cloudinaryCloudName || '').trim().length >
+                        0 && (
+                        <p className="text-amber-200 font-semibold">
+                          👉 Bấm nút &ldquo;✓ Lưu Toàn Bộ Tuỳ Chỉnh&rdquo; ở cuối
+                          trang trước để lưu Cloud Name mới, sau đó nút sao chép
+                          tự động video từ Cloud cũ sang Cloud mới sẽ hiện ngay
+                          bên dưới!
+                        </p>
+                      )}
+                  </div>
+
+                  {cloudinaryConfigured &&
+                    (settingsDraft.cloudinaryCloudName || '').trim() ===
+                      (settings.cloudinaryCloudName || '').trim() &&
+                    (otherCloudSampleCount > 0 || hasOtherCloudPollVideos) && (
+                      <div className="rounded-xl p-2.5 bg-sky-950/60 border border-sky-400/40 space-y-2">
+                        <p className="text-[11px] text-sky-100 leading-relaxed">
+                          ⚡ Phát hiện <strong>{otherCloudSampleCount}</strong>{' '}
+                          mẫu{hasOtherCloudPollVideos ? ' + video Vote Skill' : ''}{' '}
+                          ở Cloud cũ. Nếu Cloud cũ đã bị khoá vượt hạn mức
+                          (Disabled), chỉ cần bấm nút xanh lá dưới &rarr; chọn mục{' '}
+                          <strong>Video</strong> trên iPhone (tự ẩn ảnh) &rarr; vuốt
+                          chọn hàng loạt video trong Album để web tự động nhận diện
+                          &amp; thay đúng mẫu sang Cloud{' '}
+                          <strong className="text-emerald-200">
+                            {settings.cloudinaryCloudName}
+                          </strong>
+                          :
+                        </p>
+                        {bulkSyncing && bulkSyncProgress && (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] text-sky-200">
+                              <span className="truncate">
+                                {bulkSyncProgress.label}
+                              </span>
+                              <span className="shrink-0 font-mono">
+                                {bulkSyncProgress.current}/{bulkSyncProgress.total}
+                              </span>
+                            </div>
+                            <div className="h-2 rounded-full bg-black/50 overflow-hidden">
+                              <div
+                                className="h-full bg-emerald-400 transition-all duration-300"
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    Math.round(
+                                      (bulkSyncProgress.current /
+                                        Math.max(1, bulkSyncProgress.total)) *
+                                        100
+                                    )
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                        {bulkSyncing ? (
+                          <button
+                            type="button"
+                            onClick={onCancelBulkCloudSync}
+                            className="w-full py-2 rounded-full bg-amber-600/80 text-white font-bold cursor-pointer"
+                          >
+                            ⏸ Tạm Dừng (Các mẫu đã chuyển xong vẫn giữ nguyên)
+                          </button>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {otherCloudSampleCount > 0 && (
+                              <label className="block w-full py-2.5 px-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-center font-bold cursor-pointer shadow-lg">
+                                ⚡ Chọn Nhiều Video Từ Album — Tự Ghép Đúng Mẫu (
+                                {otherCloudSampleCount} mẫu)
+                                <input
+                                  type="file"
+                                  accept="video/*"
+                                  multiple
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const picked = Array.from(
+                                      e.target.files || []
+                                    );
+                                    e.target.value = '';
+                                    if (picked.length > 0) {
+                                      onBatchAutoMatchAlbumVideos(picked);
+                                    }
+                                  }}
+                                />
+                              </label>
+                            )}
+                            <button
+                              type="button"
+                              onClick={onStartCloudToCloudMigration}
+                              className="w-full py-1.5 rounded-full bg-sky-700/80 hover:bg-sky-600 text-sky-100 text-[11px] font-semibold cursor-pointer"
+                            >
+                              🔄 Hoặc sao chép trực tiếp từ Cloud cũ (nếu Cloud cũ còn mở)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">

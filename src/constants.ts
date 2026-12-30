@@ -9,7 +9,7 @@ import type {
 } from './types';
 
 export const SHOWCASE_PAGE_SIZE = 6;
-export const MAX_CONCURRENT_VIDEOS = 6;
+export const MAX_CONCURRENT_VIDEOS = 8;
 
 export const NEW_CODES_FILTER_TAG = '🌟 Code mới ra lò';
 
@@ -118,6 +118,7 @@ export const DEFAULT_POLL: SkillPoll = {
   rightAspect: '9:16',
   leftHasCustomVideo: false,
   rightHasCustomVideo: false,
+  enabled: true,
 };
 
 export const INITIAL_DEMO_SAMPLES: SampleItem[] = [

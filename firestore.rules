@@ -221,7 +221,7 @@ service cloud.firestore {
           'pollId', 'title', 'subtitle', 'leftName', 'rightName',
           'leftVotes', 'rightVotes', 'leftScene', 'rightScene',
           'leftDuration', 'rightDuration', 'leftAspect', 'rightAspect',
-          'leftVideoUrl', 'rightVideoUrl', 'updatedAt'
+          'leftVideoUrl', 'rightVideoUrl', 'enabled', 'updatedAt'
         ])
         && isValidId(data.pollId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
@@ -238,6 +238,7 @@ service cloud.firestore {
         && data.rightAspect is string && isValidAspect(data.rightAspect)
         && (!('leftVideoUrl' in data) || isSafeOptionalUrl(data.leftVideoUrl, 1500))
         && (!('rightVideoUrl' in data) || isSafeOptionalUrl(data.rightVideoUrl, 1500))
+        && (!('enabled' in data) || data.enabled is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -272,7 +273,7 @@ service cloud.firestore {
         && data.client is string && data.client.size() >= 1 && data.client.size() <= 120
         && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 500
         && (!('payerTransferInfo' in data) || (data.payerTransferInfo is string && data.payerTransferInfo.size() <= 200))
-        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 100
+        && data.serviceName is string && data.serviceName.size() <= 1 && data.serviceName.size() <= 100
         && data.qty is int && data.qty >= 1 && data.qty <= 50
         && data.vibe is string && data.vibe.size() >= 1 && data.vibe.size() <= 80
         && data.aspect is string && data.aspect.size() >= 1 && data.aspect.size() <= 30
@@ -429,11 +430,12 @@ service cloud.firestore {
         && isValidPoll(incoming())
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Admin full poll configuration or reset
+          // Tier 1: Admin full poll configuration, reset, or visibility toggle
           isAdmin() ||
-          // Tier 2: Public single-side +1 vote on active poll
+          // Tier 2: Public single-side +1 vote on active poll ONLY while poll is enabled
           (
             pollId == 'active'
+            && (!('enabled' in existing()) || existing().enabled == true)
             && incoming().diff(existing()).affectedKeys().hasOnly(['leftVotes', 'rightVotes', 'updatedAt'])
             && (
               (incoming().leftVotes == existing().leftVotes + 1 && incoming().rightVotes == existing().rightVotes) ||

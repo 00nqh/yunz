@@ -44,9 +44,9 @@ test('VideoPlaybackCoordinator caps concurrent active videos at 3 and promotes w
   assert.deepEqual(coord.getActiveIds(), ['v3', 'v4', 'v5']);
 });
 
-test('VideoPlaybackCoordinator allows 6 concurrent videos on mobile & desktop and suspends background page videos when modal opens', () => {
-  assert.equal(getRecommendedConcurrentVideos(390), 6);
-  assert.equal(getRecommendedConcurrentVideos(1280), 6);
+test('VideoPlaybackCoordinator allows 8 concurrent videos (all 6 showcase + 2 poll) on mobile & desktop and suspends background page videos when modal opens', () => {
+  assert.equal(getRecommendedConcurrentVideos(390), 8);
+  assert.equal(getRecommendedConcurrentVideos(1280), 8);
 
   const coord = new VideoPlaybackCoordinator(3);
   const active: Record<string, boolean> = {};

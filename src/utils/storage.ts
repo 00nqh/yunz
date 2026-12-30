@@ -218,6 +218,48 @@ export interface ProbedVideoResult {
   thumbnailBlob: Blob | null;
 }
 
+export function probeVideoMetadataFast(
+  file: File
+): Promise<{ duration: number; aspect: AspectRatioOption }> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    v.muted = true;
+    v.playsInline = true;
+    v.src = url;
+
+    let settled = false;
+    const finish = (duration: number, aspect: AspectRatioOption) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      v.onloadedmetadata = null;
+      v.onerror = null;
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+      safeRevokeObjectUrl(url);
+      resolve({ duration, aspect });
+    };
+
+    const timer = setTimeout(() => finish(0, '9:16'), 3500);
+
+    v.onloadedmetadata = () => {
+      const dur =
+        Number.isFinite(v.duration) && v.duration > 0
+          ? Number(v.duration.toFixed(2))
+          : 0;
+      const ratio = (v.videoWidth || 1080) / (v.videoHeight || 1920);
+      const aspect: AspectRatioOption =
+        ratio > 1.5 ? '16:9' : ratio > 1.05 ? '4:3' : '9:16';
+      finish(dur, aspect);
+    };
+
+    v.onerror = () => finish(0, '9:16');
+  });
+}
+
 export function probeAlbumVideo(file: File): Promise<ProbedVideoResult> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);

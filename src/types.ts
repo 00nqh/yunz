@@ -145,6 +145,7 @@ export interface SkillPoll {
   rightHasCustomThumb?: boolean;
   leftVideoUrl?: string;
   rightVideoUrl?: string;
+  enabled?: boolean;
 }
 
 export interface OrderServiceOption {
@@ -210,6 +211,7 @@ export interface PlayableTrack {
   name: string;
   type: 'audio' | 'synth';
   src?: string;
+  fallbackSrc?: string;
   notes?: number[];
 }
 

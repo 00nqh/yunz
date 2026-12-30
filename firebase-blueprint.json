@@ -162,6 +162,7 @@
         "rightAspect": { "type": "string", "enum": ["9:16", "16:9", "4:3"] },
         "leftVideoUrl": { "type": "string", "maxLength": 1500 },
         "rightVideoUrl": { "type": "string", "maxLength": 1500 },
+        "enabled": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [

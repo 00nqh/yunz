@@ -219,6 +219,13 @@ test('settings, poll, guestNote, and customTrack builders strip unsafe URLs', ()
   });
   assert.equal(poll.leftVideoUrl, 'https://cdn.example.com/left.mp4');
   assert.equal(poll.rightVideoUrl, '');
+  assert.equal(poll.enabled, true);
+
+  const disabledPoll = buildPollFirestoreFields({
+    ...DEFAULT_POLL,
+    enabled: false,
+  });
+  assert.equal(disabledPoll.enabled, false);
 
   const note = buildGuestNoteFirestoreFields({
     id: 'gn_1',

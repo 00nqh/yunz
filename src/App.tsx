@@ -93,11 +93,19 @@ import {
   sanitizeBankCode,
 } from './utils/payment';
 import {
+  deriveCloudinaryAudioStreamUrl,
   inferUploadFileExtension,
   isCloudinaryConfigured,
+  isCloudinaryUrlOnDifferentCloud,
+  isDerivedCloudinaryVideoPosterUrl,
+  matchBatchVideoFilesToSamples,
+  migrateRemoteUrlToCloudinary,
+  pollHasVideosOnOtherClouds,
   sanitizeCloudinaryConfig,
   selectLocalSamplesNeedingCloudSync,
+  selectSamplesOnOtherClouds,
   uploadBlobToCloudinary,
+  type BatchVideoCandidate,
 } from './utils/cloudinaryUpload';
 import {
   DAILY_FORTUNE_LIMIT,
@@ -135,6 +143,7 @@ import {
   extractPureAudioBlob,
   loadMediaBlob,
   probeAlbumVideo,
+  probeVideoMetadataFast,
   safeGetStorage,
   safeRevokeObjectUrl,
   safeSetStorage,
@@ -232,8 +241,14 @@ export default function App() {
   /* -------------------- GÓC NHẠC -------------------- */
   const [musicOpen, setMusicOpen] = useState(false);
   const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicLoading, setMusicLoading] = useState(false);
   const [trackIndex, setTrackIndex] = useState(0);
   const customAudioRef = useRef<HTMLAudioElement | null>(null);
+  const loadedAudioSrcRef = useRef<string>('');
+  const playAttemptIdRef = useRef<number>(0);
+  const userStoppedMusicRef = useRef<boolean>(false);
+  const waitingGestureAutoMusicRef = useRef<boolean>(false);
+  const autoStartedTrackCountRef = useRef<number>(0);
 
   const [localCustomTracks, setLocalCustomTracks] = useState<
     CustomTrackRecord[]
@@ -428,6 +443,16 @@ export default function App() {
           (skillPoll.rightHasCustomVideo && !skillPoll.rightVideoUrl)
       ),
     [skillPoll]
+  );
+
+  const otherCloudSamples = useMemo(
+    () => selectSamplesOnOtherClouds(samples, settings.cloudinaryCloudName),
+    [samples, settings.cloudinaryCloudName]
+  );
+
+  const hasOtherCloudPollVideos = useMemo(
+    () => pollHasVideosOnOtherClouds(skillPoll, settings.cloudinaryCloudName),
+    [skillPoll, settings.cloudinaryCloudName]
   );
 
   const [pollTitleDraft, setPollTitleDraft] = useState(skillPoll.title);
@@ -692,6 +717,7 @@ export default function App() {
             rightAspect: typeof d.rightAspect === 'string' ? d.rightAspect : prev.rightAspect,
             leftVideoUrl: typeof d.leftVideoUrl === 'string' ? d.leftVideoUrl : '',
             rightVideoUrl: typeof d.rightVideoUrl === 'string' ? d.rightVideoUrl : '',
+            enabled: typeof d.enabled === 'boolean' ? d.enabled : true,
             leftHasCustomVideo: sameRound ? prev.leftHasCustomVideo : false,
             rightHasCustomVideo: sameRound ? prev.rightHasCustomVideo : false,
             leftHasCustomThumb: sameRound ? prev.leftHasCustomThumb : false,
@@ -1150,34 +1176,88 @@ export default function App() {
   const playableTracks = useMemo<PlayableTrack[]>(() => {
     const list: PlayableTrack[] = [];
     customTracks.forEach((t) => {
-      const src = customTrackUrlsMap[t.id] || t.externalUrl || '';
-      if (src) {
-        list.push({ id: t.id, name: t.name, type: 'audio', src });
+      const localBlobUrl = customTrackUrlsMap[t.id];
+      const rawExt = (t.externalUrl || '').trim();
+      const primarySrc =
+        localBlobUrl || deriveCloudinaryAudioStreamUrl(rawExt);
+      if (primarySrc) {
+        list.push({
+          id: t.id,
+          name: t.name,
+          type: 'audio',
+          src: primarySrc,
+          fallbackSrc:
+            !localBlobUrl && rawExt && rawExt !== primarySrc
+              ? rawExt
+              : undefined,
+        });
       }
     });
     if (settings.customMp3Url) {
-      list.push({
-        id: 'legacy_mp3',
-        name: 'Nhạc riêng Chủ Các',
-        type: 'audio',
-        src: settings.customMp3Url,
-      });
+      const rawLegacy = settings.customMp3Url.trim();
+      const derivedLegacy = deriveCloudinaryAudioStreamUrl(rawLegacy);
+      if (derivedLegacy) {
+        list.push({
+          id: 'legacy_mp3',
+          name: 'Nhạc riêng Chủ Các',
+          type: 'audio',
+          src: derivedLegacy,
+          fallbackSrc:
+            rawLegacy !== derivedLegacy ? rawLegacy : undefined,
+        });
+      }
     }
     return list;
   }, [customTracks, customTrackUrlsMap, settings.customMp3Url]);
 
-  const stopMusic = useCallback(() => {
+  // Pre-attach metadata for the active track as soon as Firestore delivers customTracks
+  // so tapping "Bước Vào Tàng Ảnh Các" or "Bật" starts playback immediately without cold handshake delay
+  useEffect(() => {
+    const audio = customAudioRef.current;
+    if (!audio || playableTracks.length === 0) return;
+    const safeIdx =
+      trackIndex >= 0 && trackIndex < playableTracks.length ? trackIndex : 0;
+    const chosen = playableTracks[safeIdx] || playableTracks[0];
+    if (!chosen?.src) return;
+
+    const currentStillExists = playableTracks.some(
+      (tr) =>
+        tr.src === loadedAudioSrcRef.current ||
+        tr.fallbackSrc === loadedAudioSrcRef.current
+    );
+    if (!loadedAudioSrcRef.current || !currentStillExists) {
+      loadedAudioSrcRef.current = chosen.src;
+      audio.src = chosen.src;
+      audio.load();
+    }
+  }, [playableTracks, trackIndex]);
+
+  const stopMusic = useCallback((manual = true) => {
+    playAttemptIdRef.current += 1;
+    if (manual) {
+      userStoppedMusicRef.current = true;
+      waitingGestureAutoMusicRef.current = false;
+    }
     if (customAudioRef.current) {
       customAudioRef.current.pause();
     }
+    setMusicLoading(false);
     setMusicPlaying(false);
   }, []);
 
   const startMusic = useCallback(
-    (targetIdx = trackIndex) => {
-      stopMusic();
+    (
+      targetIdx = trackIndex,
+      opts?: { silentIfBlocked?: boolean; manual?: boolean }
+    ) => {
+      if (opts?.manual) {
+        userStoppedMusicRef.current = false;
+        waitingGestureAutoMusicRef.current = false;
+      }
       if (playableTracks.length === 0) {
-        triggerToast('🎵 Hiện chưa có bài nhạc nào trong Góc nhạc.');
+        if (opts?.manual) {
+          triggerToast('🎵 Hiện chưa có bài nhạc nào trong Góc nhạc.');
+        }
         return;
       }
       const safeIdx =
@@ -1187,17 +1267,103 @@ export default function App() {
           ? targetIdx
           : 0;
       const chosen = playableTracks[safeIdx] || playableTracks[0];
+      const audio = customAudioRef.current;
+      if (!chosen?.src || !audio) return;
 
-      if (chosen?.src && customAudioRef.current) {
-        customAudioRef.current.src = chosen.src;
-        customAudioRef.current
-          .play()
-          .then(() => setMusicPlaying(true))
-          .catch(() => triggerToast('⚠️ Chạm lại nút Bật để phát nhạc!'));
-      }
+      const attemptId = ++playAttemptIdRef.current;
+      const tryPlayUrl = async (urlToPlay: string, fallbackUrl?: string) => {
+        if (loadedAudioSrcRef.current !== urlToPlay || audio.error) {
+          audio.pause();
+          loadedAudioSrcRef.current = urlToPlay;
+          audio.src = urlToPlay;
+          audio.load();
+        }
+        setMusicLoading(true);
+        try {
+          await audio.play();
+          if (playAttemptIdRef.current !== attemptId) return;
+          waitingGestureAutoMusicRef.current = false;
+          setMusicLoading(false);
+          setMusicPlaying(true);
+        } catch (err) {
+          if (playAttemptIdRef.current !== attemptId) return;
+          const errName =
+            err && typeof err === 'object' && 'name' in err
+              ? String((err as { name?: string }).name || '')
+              : '';
+          if (errName === 'AbortError') {
+            setMusicLoading(false);
+            return;
+          }
+          if (errName === 'NotAllowedError') {
+            setMusicLoading(false);
+            setMusicPlaying(false);
+            waitingGestureAutoMusicRef.current = true;
+            if (!opts?.silentIfBlocked) {
+              triggerToast('🎵 Chạm lại nút Bật để phát nhạc!');
+            }
+            return;
+          }
+          if (fallbackUrl && fallbackUrl !== urlToPlay) {
+            loadedAudioSrcRef.current = '';
+            await tryPlayUrl(fallbackUrl, undefined);
+            return;
+          }
+          setMusicLoading(false);
+          setMusicPlaying(false);
+          if (!opts?.silentIfBlocked) {
+            triggerToast(
+              '⚠️ Không tải được tệp nhạc này — hãy kiểm tra mạng hoặc tải lại bài nhạc trong Chủ Các!'
+            );
+          }
+        }
+      };
+
+      void tryPlayUrl(chosen.src, chosen.fallbackSrc);
     },
-    [trackIndex, playableTracks, stopMusic, triggerToast]
+    [trackIndex, playableTracks, triggerToast]
   );
+
+  // Auto-start background music once inside the Pavilion when tracks finish loading from Firestore
+  useEffect(() => {
+    if (!entered) {
+      autoStartedTrackCountRef.current = 0;
+      return;
+    }
+    if (playableTracks.length === 0) return;
+    if (userStoppedMusicRef.current || musicPlaying) return;
+    if (autoStartedTrackCountRef.current === 0) {
+      autoStartedTrackCountRef.current = playableTracks.length;
+      startMusic(trackIndex, { silentIfBlocked: true });
+    }
+  }, [entered, playableTracks.length, musicPlaying, trackIndex, startMusic]);
+
+  // If browser autoplay policy blocked unmuted playback prior to user gesture, start on first touch/click anywhere
+  useEffect(() => {
+    if (!entered || playableTracks.length === 0 || musicPlaying) return;
+    const handleFirstInteraction = (ev: Event) => {
+      if (userStoppedMusicRef.current) return;
+      if (!waitingGestureAutoMusicRef.current) return;
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest?.('[data-music-control="1"]')) {
+        return;
+      }
+      waitingGestureAutoMusicRef.current = false;
+      startMusic(trackIndex, { silentIfBlocked: true });
+    };
+    window.addEventListener('pointerdown', handleFirstInteraction, {
+      passive: true,
+    });
+    window.addEventListener('touchstart', handleFirstInteraction, {
+      passive: true,
+    });
+    window.addEventListener('keydown', handleFirstInteraction);
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstInteraction);
+      window.removeEventListener('touchstart', handleFirstInteraction);
+      window.removeEventListener('keydown', handleFirstInteraction);
+    };
+  }, [entered, playableTracks.length, musicPlaying, trackIndex, startMusic]);
 
   const handlePickCustomMusicFile = (
     e: React.ChangeEvent<HTMLInputElement>
@@ -1251,7 +1417,11 @@ export default function App() {
             fileName: `${id}.${realExt}`,
             folder: 'van_diep_cac/music',
           });
-          uploadedAudioUrl = uploaded.secureUrl;
+          uploadedAudioUrl = deriveCloudinaryAudioStreamUrl(uploaded.secureUrl);
+          // Warm Cloudinary CDN f_mp3 transcode immediately in background so first play is instant
+          void fetch(uploadedAudioUrl, {
+            headers: { Range: 'bytes=0-1023' },
+          }).catch(() => {});
           hasIdbBlob = false;
         } else {
           const pureAudioBlob = await extractPureAudioBlob(pendingTrackFile);
@@ -1339,6 +1509,8 @@ export default function App() {
   };
 
   /* -------------------- ĐÀI BÌNH CHỌN SKILL -------------------- */
+  const isPollEnabled = skillPoll.enabled !== false;
+  const [togglingPollEnabled, setTogglingPollEnabled] = useState(false);
   const userVotedChoice = votedPollsMap[skillPoll.pollId] || null;
   const {
     total: totalPollVotes,
@@ -1346,7 +1518,44 @@ export default function App() {
     rightPercent,
   } = calculatePollPercentages(skillPoll.leftVotes, skillPoll.rightVotes);
 
+  const handleTogglePollEnabled = async (nextEnabled: boolean) => {
+    const prevEnabled = skillPoll.enabled !== false;
+    const nextPoll: SkillPoll = {
+      ...skillPoll,
+      enabled: nextEnabled,
+    };
+    setSkillPoll(nextPoll);
+    if (!isOwnerUnlocked) {
+      triggerToast(
+        nextEnabled
+          ? '🟢 Đã bật hiển thị Đài Bình Chọn!'
+          : '⚪ Đã tắt & ẩn Đài Bình Chọn khỏi trang chủ!'
+      );
+      return;
+    }
+
+    setTogglingPollEnabled(true);
+    try {
+      await setDoc(doc(db, 'polls', 'active'), {
+        ...buildPollFirestoreFields(nextPoll),
+        updatedAt: serverTimestamp(),
+      });
+      setHasCloudPoll(true);
+      triggerToast(
+        nextEnabled
+          ? '🟢 Đã bật hiển thị Đài Bình Chọn lên trang chủ!'
+          : '⚪ Đã tắt & ẩn Đài Bình Chọn khỏi trang chủ!'
+      );
+    } catch (error) {
+      setSkillPoll((prev) => ({ ...prev, enabled: prevEnabled }));
+      handleFirestoreError(error, OperationType.UPDATE, 'polls/active');
+    } finally {
+      setTogglingPollEnabled(false);
+    }
+  };
+
   const handleDirectSingleVote = async (side: 'left' | 'right') => {
+    if (!isPollEnabled) return;
     if (userVotedChoice || voteLockRef.current) {
       triggerToast('⚔️ Mỗi người chỉ được bình chọn duy nhất 1 lần!');
       return;
@@ -2121,7 +2330,25 @@ export default function App() {
               folder: 'van_diep_cac/samples',
             });
             savedExternalVideoUrl = uploaded.secureUrl;
-            savedThumbUrl = uploaded.posterUrl || savedThumbUrl;
+            let directThumbUrl = '';
+            if (pendingVideoThumbBlob && pendingVideoThumbBlob.size > 0) {
+              try {
+                const upThumb = await uploadBlobToCloudinary(
+                  pendingVideoThumbBlob,
+                  {
+                    cloudName: settings.cloudinaryCloudName || '',
+                    uploadPreset: settings.cloudinaryUploadPreset || '',
+                    resourceType: 'image',
+                    fileName: `${id}_thumb.jpg`,
+                    folder: 'van_diep_cac/thumbs',
+                  }
+                );
+                directThumbUrl = upThumb.secureUrl;
+              } catch {
+                directThumbUrl = '';
+              }
+            }
+            savedThumbUrl = directThumbUrl || uploaded.posterUrl || savedThumbUrl;
             if (existing?.hasIdbVideo) {
               await deleteMediaBlob(`video_${id}`);
               await deleteMediaBlob(`thumb_${id}`);
@@ -2425,6 +2652,102 @@ export default function App() {
     }
   };
 
+  const [replacingVideoId, setReplacingVideoId] = useState<string | null>(null);
+
+  const handleQuickReplaceSampleVideo = async (
+    sample: SampleItem,
+    file: File
+  ) => {
+    if (!isOwnerUnlocked) {
+      triggerToast('⚠️ Vui lòng đăng nhập Google Chủ Các trước!');
+      return;
+    }
+    if (!cloudinaryConfigured) {
+      setStudioTab('settings');
+      triggerToast(
+        '⚠️ Hãy điền & Lưu Cloud Name + Upload Preset trong tab Tuỳ Chỉnh trước!'
+      );
+      return;
+    }
+    const cloudName = (settings.cloudinaryCloudName || '').trim();
+    const uploadPreset = (settings.cloudinaryUploadPreset || '').trim();
+    setReplacingVideoId(sample.id);
+    try {
+      const info = await probeAlbumVideo(file);
+      safeRevokeObjectUrl(info.url);
+      const ext = inferUploadFileExtension(file, 'video', file.name);
+      const safeId = sanitizeFirestoreId(sample.id, 'sample');
+      const upVideo = await uploadBlobToCloudinary(file, {
+        cloudName,
+        uploadPreset,
+        resourceType: 'video',
+        fileName: `${safeId}.${ext}`,
+        folder: 'van_diep_cac/samples',
+      });
+
+      let nextThumbUrl = upVideo.posterUrl || '';
+      if (info.thumbnailBlob && info.thumbnailBlob.size > 0) {
+        try {
+          const upThumb = await uploadBlobToCloudinary(info.thumbnailBlob, {
+            cloudName,
+            uploadPreset,
+            resourceType: 'image',
+            fileName: `${safeId}_thumb.jpg`,
+            folder: 'van_diep_cac/thumbs',
+          });
+          nextThumbUrl = upThumb.secureUrl;
+        } catch {
+          // Keep derived video poster if thumb upload fails
+        }
+      }
+
+      const updatedSample: SampleItem = {
+        ...sample,
+        id: safeId,
+        videoUrl: upVideo.secureUrl,
+        thumbUrl: nextThumbUrl || undefined,
+        duration: upVideo.duration || info.duration || sample.duration,
+        aspect: info.aspect || sample.aspect,
+        hasIdbVideo: false,
+        hasIdbThumb: false,
+        isDemo: false,
+        isCloudSynced: true,
+      };
+
+      const fields = buildSampleFirestoreFields(updatedSample);
+      const docRef = doc(db, 'samples', safeId);
+      if (sample.isCloudSynced) {
+        await updateDoc(docRef, {
+          ...fields,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(docRef, {
+          ...fields,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await deleteMediaBlob(`video_${sample.id}`);
+      await deleteMediaBlob(`thumb_${sample.id}`);
+      setLocalSamples((prev) => prev.filter((x) => x.id !== sample.id));
+      triggerToast(
+        `✅ Đã thay video ${sample.code} lên Cloud mới "${cloudName}" (giữ nguyên tên, giá & code)!`
+      );
+    } catch (err) {
+      triggerToast(
+        `⚠️ ${
+          err instanceof Error
+            ? err.message
+            : 'Không thể tải video lên Cloud mới!'
+        }`
+      );
+    } finally {
+      setReplacingVideoId(null);
+    }
+  };
+
   const handleDeleteSample = async (sample: SampleItem) => {
     await deleteMediaBlob(`video_${sample.id}`);
     await deleteMediaBlob(`thumb_${sample.id}`);
@@ -2708,7 +3031,32 @@ export default function App() {
                 folder: 'van_diep_cac/samples',
               });
               videoUrl = up.secureUrl;
-              if (up.posterUrl) thumbUrl = up.posterUrl;
+              let directThumbUrl = '';
+              if (item.hasIdbThumb) {
+                const localThumbBlob = await loadMediaBlob(`thumb_${item.id}`);
+                if (localThumbBlob && localThumbBlob.size > 0) {
+                  try {
+                    const upThumb = await uploadBlobToCloudinary(
+                      localThumbBlob,
+                      {
+                        cloudName,
+                        uploadPreset,
+                        resourceType: 'image',
+                        fileName: `${item.id}_thumb.jpg`,
+                        folder: 'van_diep_cac/thumbs',
+                      }
+                    );
+                    directThumbUrl = upThumb.secureUrl;
+                  } catch {
+                    directThumbUrl = '';
+                  }
+                }
+              }
+              if (directThumbUrl) {
+                thumbUrl = directThumbUrl;
+              } else if (up.posterUrl) {
+                thumbUrl = up.posterUrl;
+              }
             }
           }
 
@@ -2865,6 +3213,523 @@ export default function App() {
     } else {
       triggerToast(
         `🎉 Hoàn tất! Đã đồng bộ toàn bộ ${syncedCount} mục lên đám mây cho tất cả khách!`
+      );
+    }
+  };
+
+  const handleStartCloudToCloudMigration = async () => {
+    if (!isOwnerUnlocked) {
+      triggerToast('⚠️ Vui lòng đăng nhập Google Chủ Các trước!');
+      return;
+    }
+    if (!cloudinaryConfigured) {
+      setStudioTab('settings');
+      triggerToast('⚠️ Hãy điền & Lưu Cloud Name + Upload Preset mới trước!');
+      return;
+    }
+
+    const cloudName = (settings.cloudinaryCloudName || '').trim();
+    const uploadPreset = (settings.cloudinaryUploadPreset || '').trim();
+    const targets = [...otherCloudSamples].reverse();
+    const migratePollToo = hasOtherCloudPollVideos;
+    const totalTasks = targets.length + (migratePollToo ? 1 : 0);
+
+    if (totalTasks === 0) {
+      triggerToast(`☁️ Toàn bộ video đã nằm trên Cloud "${cloudName}" rồi!`);
+      return;
+    }
+
+    bulkSyncAbortRef.current = false;
+    setBulkSyncing(true);
+    let syncedCount = 0;
+    let failedCount = 0;
+    let lastErrorMessage = '';
+    const disabledSourceClouds = new Set<string>();
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (bulkSyncAbortRef.current) break;
+        const item = targets[i];
+        setBulkSyncProgress({
+          current: i + 1,
+          total: totalTasks,
+          label: `Đang sao chép ${item.code} • ${item.title} sang ${cloudName}`,
+          synced: syncedCount,
+          failed: failedCount,
+        });
+
+        try {
+          let nextVideoUrl = item.videoUrl || '';
+          let nextThumbUrl = item.thumbUrl || '';
+          const currentQrUrls = Array.isArray(item.qrUrls) ? item.qrUrls : [];
+          const nextQrUrls: string[] = [];
+
+          if (
+            nextVideoUrl &&
+            isCloudinaryUrlOnDifferentCloud(nextVideoUrl, cloudName)
+          ) {
+            const srcCloud = nextVideoUrl
+              .match(/^https:\/\/res\.cloudinary\.com\/([a-zA-Z0-9_-]+)\//i)?.[1]
+              ?.toLowerCase();
+            if (srcCloud && disabledSourceClouds.has(srcCloud)) {
+              const localFallbackBlob = await loadMediaBlob(`video_${item.id}`);
+              if (!localFallbackBlob) {
+                throw new Error(lastErrorMessage || `Cloud cũ "${srcCloud}" đang bị khoá.`);
+              }
+              const upLocal = await uploadBlobToCloudinary(localFallbackBlob, {
+                cloudName,
+                uploadPreset,
+                resourceType: 'video',
+                fileName: `${item.id}.mp4`,
+                folder: 'van_diep_cac/samples',
+              });
+              nextVideoUrl = upLocal.secureUrl;
+              nextThumbUrl = upLocal.posterUrl || '';
+            } else {
+              try {
+                const upVideo = await migrateRemoteUrlToCloudinary(nextVideoUrl, {
+                  cloudName,
+                  uploadPreset,
+                  resourceType: 'video',
+                  fileName: `${item.id}.mp4`,
+                  folder: 'van_diep_cac/samples',
+                });
+                nextVideoUrl = upVideo.secureUrl;
+                if (
+                  !nextThumbUrl ||
+                  isDerivedCloudinaryVideoPosterUrl(nextThumbUrl)
+                ) {
+                  nextThumbUrl = upVideo.posterUrl || '';
+                }
+              } catch (migErr) {
+                const msg =
+                  migErr instanceof Error ? migErr.message : String(migErr);
+                if (srcCloud && msg.includes('is disabled')) {
+                  disabledSourceClouds.add(srcCloud);
+                }
+                const localFallbackBlob = await loadMediaBlob(`video_${item.id}`);
+                if (!localFallbackBlob) {
+                  throw migErr;
+                }
+                const upLocal = await uploadBlobToCloudinary(localFallbackBlob, {
+                  cloudName,
+                  uploadPreset,
+                  resourceType: 'video',
+                  fileName: `${item.id}.mp4`,
+                  folder: 'van_diep_cac/samples',
+                });
+                nextVideoUrl = upLocal.secureUrl;
+                nextThumbUrl = upLocal.posterUrl || '';
+              }
+            }
+          }
+
+          if (
+            nextThumbUrl &&
+            !isDerivedCloudinaryVideoPosterUrl(nextThumbUrl) &&
+            isCloudinaryUrlOnDifferentCloud(nextThumbUrl, cloudName)
+          ) {
+            try {
+              const upThumb = await migrateRemoteUrlToCloudinary(nextThumbUrl, {
+                cloudName,
+                uploadPreset,
+                resourceType: 'image',
+                fileName: `${item.id}_thumb.jpg`,
+                folder: 'van_diep_cac/thumbs',
+              });
+              nextThumbUrl = upThumb.secureUrl;
+            } catch {
+              // Keep video poster fallback if standalone thumb copy fails
+            }
+          }
+
+          for (let qIdx = 0; qIdx < currentQrUrls.length; qIdx++) {
+            const qUrl = currentQrUrls[qIdx];
+            if (isCloudinaryUrlOnDifferentCloud(qUrl, cloudName)) {
+              const qCloud = qUrl
+                .match(/^https:\/\/res\.cloudinary\.com\/([a-zA-Z0-9_-]+)\//i)?.[1]
+                ?.toLowerCase();
+              if (qCloud && disabledSourceClouds.has(qCloud)) {
+                throw new Error(lastErrorMessage || `Cloud cũ "${qCloud}" đang bị khoá.`);
+              }
+              try {
+                const upQr = await migrateRemoteUrlToCloudinary(qUrl, {
+                  cloudName,
+                  uploadPreset,
+                  resourceType: 'image',
+                  fileName: `${item.id}_qr_${qIdx + 1}.png`,
+                  folder: 'van_diep_cac/qr',
+                });
+                nextQrUrls.push(upQr.secureUrl);
+              } catch (qrErr) {
+                const qMsg =
+                  qrErr instanceof Error ? qrErr.message : String(qrErr);
+                if (qCloud && qMsg.includes('is disabled')) {
+                  disabledSourceClouds.add(qCloud);
+                }
+                throw qrErr;
+              }
+            } else {
+              nextQrUrls.push(qUrl);
+            }
+          }
+
+          const safeId = sanitizeFirestoreId(item.id, 'sample');
+
+          if (item.hasAutoDelivery) {
+            try {
+              const vaultRef = doc(db, 'sampleVault', safeId);
+              const vaultSnap = await getDoc(vaultRef);
+              if (vaultSnap.exists()) {
+                const vData = vaultSnap.data();
+                const oldVaultQr = Array.isArray(vData.qrUrls)
+                  ? (vData.qrUrls as string[])
+                  : [];
+                if (
+                  oldVaultQr.some((u) =>
+                    isCloudinaryUrlOnDifferentCloud(u, cloudName)
+                  )
+                ) {
+                  const migratedVaultQr: string[] = [];
+                  for (let vIdx = 0; vIdx < oldVaultQr.length; vIdx++) {
+                    const vu = oldVaultQr[vIdx];
+                    if (isCloudinaryUrlOnDifferentCloud(vu, cloudName)) {
+                      const upVq = await migrateRemoteUrlToCloudinary(vu, {
+                        cloudName,
+                        uploadPreset,
+                        resourceType: 'image',
+                        fileName: `${safeId}_vault_qr_${vIdx + 1}.png`,
+                        folder: 'van_diep_cac/vault_qr',
+                      });
+                      migratedVaultQr.push(upVq.secureUrl);
+                    } else {
+                      migratedVaultQr.push(vu);
+                    }
+                  }
+                  const vaultFields = buildSampleVaultFirestoreFields({
+                    sampleId: safeId,
+                    qrUrls: migratedVaultQr,
+                    drvUrl:
+                      typeof vData.drvUrl === 'string' ? vData.drvUrl : '',
+                    deliveryNote:
+                      typeof vData.deliveryNote === 'string'
+                        ? vData.deliveryNote
+                        : '',
+                  });
+                  await setDoc(vaultRef, {
+                    ...vaultFields,
+                    updatedAt: serverTimestamp(),
+                  });
+                }
+              }
+            } catch {
+              // Keep existing vault intact on transient error
+            }
+          }
+
+          const migratedSample: SampleItem = {
+            ...item,
+            id: safeId,
+            videoUrl: nextVideoUrl || undefined,
+            thumbUrl: nextThumbUrl || undefined,
+            qrUrls: nextQrUrls,
+            isCloudSynced: true,
+          };
+
+          const fields = buildSampleFirestoreFields(migratedSample);
+          await updateDoc(doc(db, 'samples', safeId), {
+            ...fields,
+            updatedAt: serverTimestamp(),
+          });
+          syncedCount += 1;
+        } catch (itemErr) {
+          failedCount += 1;
+          lastErrorMessage =
+            itemErr instanceof Error ? itemErr.message : String(itemErr);
+          if (
+            lastErrorMessage.includes('Unsigned') ||
+            lastErrorMessage.includes('Cloud Name') ||
+            lastErrorMessage.includes('Upload Preset')
+          ) {
+            break;
+          }
+        }
+      }
+
+      if (migratePollToo && !bulkSyncAbortRef.current && !lastErrorMessage) {
+        setBulkSyncProgress({
+          current: totalTasks,
+          total: totalTasks,
+          label: `Đang sao chép video Đài Bình Chọn sang ${cloudName}...`,
+          synced: syncedCount,
+          failed: failedCount,
+        });
+        try {
+          let leftUrl = skillPoll.leftVideoUrl || '';
+          let rightUrl = skillPoll.rightVideoUrl || '';
+          if (leftUrl && isCloudinaryUrlOnDifferentCloud(leftUrl, cloudName)) {
+            const upL = await migrateRemoteUrlToCloudinary(leftUrl, {
+              cloudName,
+              uploadPreset,
+              resourceType: 'video',
+              fileName: `poll_left_${skillPoll.pollId}.mp4`,
+              folder: 'van_diep_cac/poll',
+            });
+            leftUrl = upL.secureUrl;
+          }
+          if (rightUrl && isCloudinaryUrlOnDifferentCloud(rightUrl, cloudName)) {
+            const upR = await migrateRemoteUrlToCloudinary(rightUrl, {
+              cloudName,
+              uploadPreset,
+              resourceType: 'video',
+              fileName: `poll_right_${skillPoll.pollId}.mp4`,
+              folder: 'van_diep_cac/poll',
+            });
+            rightUrl = upR.secureUrl;
+          }
+          const nextPoll: SkillPoll = {
+            ...skillPoll,
+            leftVideoUrl: leftUrl,
+            rightVideoUrl: rightUrl,
+          };
+          await setDoc(doc(db, 'polls', 'active'), {
+            ...buildPollFirestoreFields(nextPoll),
+            updatedAt: serverTimestamp(),
+          });
+          setSkillPoll(nextPoll);
+          setPollLeftVideoUrlDraft(leftUrl);
+          setPollRightVideoUrlDraft(rightUrl);
+          syncedCount += 1;
+        } catch (pollErr) {
+          failedCount += 1;
+          lastErrorMessage =
+            pollErr instanceof Error ? pollErr.message : String(pollErr);
+        }
+      }
+    } finally {
+      setBulkSyncing(false);
+      setBulkSyncProgress(null);
+    }
+
+    if (lastErrorMessage && syncedCount === 0) {
+      triggerToast(`⚠️ ${lastErrorMessage}`);
+    } else if (bulkSyncAbortRef.current) {
+      triggerToast(
+        `⏸ Đã tạm dừng — đã chuyển ${syncedCount}/${totalTasks} mục sang Cloud "${cloudName}"!`
+      );
+    } else if (failedCount > 0) {
+      triggerToast(
+        `☁️ Đã chuyển ${syncedCount}/${totalTasks} mục sang "${cloudName}" (${failedCount} mục giữ nguyên link cũ).`
+      );
+    } else {
+      triggerToast(
+        `🎉 Đã sao chép toàn bộ ${syncedCount} mục sang Cloud mới "${cloudName}" an toàn!`
+      );
+    }
+  };
+
+  const handleBatchAutoMatchVideosFromAlbum = async (
+    rawFiles: FileList | File[]
+  ) => {
+    if (!isOwnerUnlocked) {
+      triggerToast('⚠️ Vui lòng đăng nhập Google Chủ Các trước!');
+      return;
+    }
+    if (!cloudinaryConfigured) {
+      setStudioTab('settings');
+      triggerToast(
+        '⚠️ Hãy điền & Lưu Cloud Name + Upload Preset mới trong tab Tuỳ Chỉnh trước!'
+      );
+      return;
+    }
+
+    const files = Array.from(rawFiles).filter(
+      (f) => f && f.size > 0 && (!f.type || f.type.startsWith('video/'))
+    );
+    if (files.length === 0) {
+      triggerToast('⚠️ Chưa chọn được file video hợp lệ nào từ Album!');
+      return;
+    }
+
+    const cloudName = (settings.cloudinaryCloudName || '').trim();
+    const uploadPreset = (settings.cloudinaryUploadPreset || '').trim();
+    const samplesNeedingVideo = samples.filter(
+      (s) =>
+        !s.isDemo &&
+        (!s.videoUrl || isCloudinaryUrlOnDifferentCloud(s.videoUrl, cloudName))
+    );
+
+    if (samplesNeedingVideo.length === 0) {
+      triggerToast(
+        `☁️ Toàn bộ video mẫu hiện đã nằm trên Cloud mới "${cloudName}" rồi!`
+      );
+      return;
+    }
+
+    bulkSyncAbortRef.current = false;
+    setBulkSyncing(true);
+    let syncedCount = 0;
+    let failedCount = 0;
+    let skippedCount = 0;
+    let totalMatched = 0;
+    let lastErrorMessage = '';
+
+    try {
+      const candidates: BatchVideoCandidate[] = [];
+      for (let i = 0; i < files.length; i++) {
+        if (bulkSyncAbortRef.current) break;
+        const file = files[i];
+        setBulkSyncProgress({
+          current: i + 1,
+          total: files.length,
+          label: `Đang quét nhận diện video trong Album (${i + 1}/${files.length})...`,
+          synced: 0,
+          failed: 0,
+        });
+        const meta = await probeVideoMetadataFast(file);
+        candidates.push({
+          index: i,
+          fileName: file.name,
+          duration: meta.duration,
+        });
+      }
+
+      if (bulkSyncAbortRef.current) {
+        triggerToast('⏸ Đã tạm dừng quét video Album.');
+        return;
+      }
+
+      const summary = matchBatchVideoFilesToSamples(
+        candidates,
+        samplesNeedingVideo
+      );
+      totalMatched = summary.matches.length;
+      skippedCount = summary.skippedCount;
+
+      if (totalMatched === 0) {
+        triggerToast(
+          `⚠️ Trong ${files.length} video vừa chọn không có video nào khớp tên/thời lượng với ${samplesNeedingVideo.length} mẫu Cloud cũ!`
+        );
+        return;
+      }
+
+      for (let mIdx = 0; mIdx < summary.matches.length; mIdx++) {
+        if (bulkSyncAbortRef.current) break;
+        const { candidateIndex, sample } = summary.matches[mIdx];
+        const file = files[candidateIndex];
+        setBulkSyncProgress({
+          current: mIdx + 1,
+          total: totalMatched,
+          label: `Đang tự ghép & tải ${sample.code} • ${sample.title} lên ${cloudName}`,
+          synced: syncedCount,
+          failed: failedCount,
+        });
+
+        try {
+          const info = await probeAlbumVideo(file);
+          safeRevokeObjectUrl(info.url);
+          const ext = inferUploadFileExtension(file, 'video', file.name);
+          const safeId = sanitizeFirestoreId(sample.id, 'sample');
+
+          const upVideo = await uploadBlobToCloudinary(file, {
+            cloudName,
+            uploadPreset,
+            resourceType: 'video',
+            fileName: `${safeId}.${ext}`,
+            folder: 'van_diep_cac/samples',
+          });
+
+          let nextThumbUrl = upVideo.posterUrl || '';
+          if (info.thumbnailBlob && info.thumbnailBlob.size > 0) {
+            try {
+              const upThumb = await uploadBlobToCloudinary(info.thumbnailBlob, {
+                cloudName,
+                uploadPreset,
+                resourceType: 'image',
+                fileName: `${safeId}_thumb.jpg`,
+                folder: 'van_diep_cac/thumbs',
+              });
+              nextThumbUrl = upThumb.secureUrl;
+            } catch {
+              // Keep derived poster fallback if thumb upload fails
+            }
+          }
+
+          const updatedSample: SampleItem = {
+            ...sample,
+            id: safeId,
+            videoUrl: upVideo.secureUrl,
+            thumbUrl: nextThumbUrl || undefined,
+            duration: upVideo.duration || info.duration || sample.duration,
+            aspect: info.aspect || sample.aspect,
+            hasIdbVideo: false,
+            hasIdbThumb: false,
+            isDemo: false,
+            isCloudSynced: true,
+          };
+
+          const fields = buildSampleFirestoreFields(updatedSample);
+          const docRef = doc(db, 'samples', safeId);
+          if (sample.isCloudSynced) {
+            await updateDoc(docRef, {
+              ...fields,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(docRef, {
+              ...fields,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          await deleteMediaBlob(`video_${sample.id}`);
+          await deleteMediaBlob(`thumb_${sample.id}`);
+          setLocalSamples((prev) => prev.filter((x) => x.id !== sample.id));
+          syncedCount += 1;
+        } catch (itemErr) {
+          failedCount += 1;
+          lastErrorMessage =
+            itemErr instanceof Error ? itemErr.message : String(itemErr);
+          if (
+            lastErrorMessage.includes('Unsigned') ||
+            lastErrorMessage.includes('Cloud Name') ||
+            lastErrorMessage.includes('Upload Preset')
+          ) {
+            break;
+          }
+        }
+      }
+    } finally {
+      setBulkSyncing(false);
+      setBulkSyncProgress(null);
+    }
+
+    if (totalMatched === 0) {
+      return;
+    }
+    if (lastErrorMessage && syncedCount === 0) {
+      triggerToast(`⚠️ ${lastErrorMessage}`);
+    } else if (bulkSyncAbortRef.current) {
+      triggerToast(
+        `⏸ Đã tạm dừng — đã tự ghép & tải ${syncedCount}/${totalMatched} mẫu lên "${cloudName}"!`
+      );
+    } else if (failedCount > 0) {
+      triggerToast(
+        `☁️ Đã tự ghép ${syncedCount}/${totalMatched} mẫu lên "${cloudName}" (${failedCount} lỗi${
+          skippedCount > 0 ? `, tự bỏ qua ${skippedCount} video lẻ` : ''
+        }).`
+      );
+    } else {
+      const remainingAfter = Math.max(0, samplesNeedingVideo.length - syncedCount);
+      triggerToast(
+        `🎉 Đã tự ghép & thay ${syncedCount} mẫu lên "${cloudName}"${
+          skippedCount > 0 ? ` (bỏ qua ${skippedCount} video khác)` : ''
+        }${
+          remainingAfter > 0
+            ? ` — còn ${remainingAfter} mẫu, chọn tiếp đợt nữa là xong!`
+            : ' — hoàn tất 100%!'
+        }`
       );
     }
   };
@@ -3126,7 +3991,19 @@ export default function App() {
 
   return (
     <>
-      <audio ref={customAudioRef} loop preload="none" className="hidden" />
+      <audio
+        ref={customAudioRef}
+        loop
+        preload="metadata"
+        className="hidden"
+        onPlaying={() => {
+          setMusicLoading(false);
+          setMusicPlaying(true);
+        }}
+        onPause={() => {
+          setMusicPlaying(false);
+        }}
+      />
 
       {!entered ? (
         <main
@@ -3166,8 +4043,27 @@ export default function App() {
               onClick={() => {
                 setEntered(true);
                 setActiveModal('newSamples');
+                userStoppedMusicRef.current = false;
                 if (!musicPlaying && playableTracks.length > 0) {
-                  startMusic(trackIndex);
+                  autoStartedTrackCountRef.current = playableTracks.length;
+                  startMusic(trackIndex, {
+                    silentIfBlocked: true,
+                    manual: true,
+                  });
+                } else if (!musicPlaying && customAudioRef.current) {
+                  // Unlock iOS Safari <audio> synchronously inside user tap even if Firestore tracks arrive 300ms later
+                  waitingGestureAutoMusicRef.current = true;
+                  const a = customAudioRef.current;
+                  a.src =
+                    'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+                  loadedAudioSrcRef.current = '';
+                  a.play()
+                    .then(() => {
+                      if (!loadedAudioSrcRef.current) {
+                        a.pause();
+                      }
+                    })
+                    .catch(() => {});
                 }
               }}
               className={`px-9 py-3.5 rounded-full font-semibold text-sm sm:text-base transition transform active:scale-95 cursor-pointer ${theme.primaryBtn}`}
@@ -3304,7 +4200,10 @@ export default function App() {
               </div>
 
               {/* GÓC NHẠC */}
-              <div className="rounded-[26px] border border-[#3a556e]/55 bg-[#162838]/95 p-2.5 shadow-lg">
+              <div
+                data-music-control="1"
+                className="rounded-[26px] border border-[#3a556e]/55 bg-[#162838]/95 p-2.5 shadow-lg"
+              >
                 <div className="flex items-center gap-2.5">
                   <button
                     type="button"
@@ -3324,6 +4223,11 @@ export default function App() {
                           Đang phát
                         </span>
                       )}
+                      {!musicPlaying && musicLoading && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-200 border border-amber-300/30 truncate">
+                          Đang tải...
+                        </span>
+                      )}
                     </span>
                     <ChevronDown
                       className={`w-4 h-4 text-slate-300 shrink-0 transition-transform duration-200 ${
@@ -3335,7 +4239,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      musicPlaying ? stopMusic() : startMusic(trackIndex)
+                      musicPlaying
+                        ? stopMusic(true)
+                        : startMusic(trackIndex, { manual: true })
                     }
                     className={`px-5 py-2.5 rounded-full font-bold text-sm border transition cursor-pointer shrink-0 ${
                       musicPlaying
@@ -3343,7 +4249,7 @@ export default function App() {
                         : 'bg-[#132535] border-[#3a5874]/65 hover:border-[#5882a8]/85 text-white'
                     }`}
                   >
-                    {musicPlaying ? 'Tắt' : 'Bật'}
+                    {musicPlaying ? 'Tắt' : musicLoading ? '...' : 'Bật'}
                   </button>
                 </div>
 
@@ -3373,7 +4279,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => {
                                     setTrackIndex(idx);
-                                    startMusic(idx);
+                                    startMusic(idx, { manual: true });
                                   }}
                                   className={`w-full text-left px-3 py-1.5 rounded-full text-[11px] flex items-center justify-between transition cursor-pointer ${
                                     active
@@ -3400,7 +4306,7 @@ export default function App() {
                                   ((Number(trackIndex) || 0) + 1) %
                                   playableTracks.length;
                                 setTrackIndex(next);
-                                startMusic(next);
+                                startMusic(next, { manual: true });
                               }}
                               className="py-2 px-3 rounded-full bg-[#132535] border border-[#3a5874]/55 text-slate-100 hover:border-sky-300/50 font-semibold cursor-pointer"
                             >
@@ -3413,7 +4319,7 @@ export default function App() {
                                   Math.random() * playableTracks.length
                                 );
                                 setTrackIndex(rnd);
-                                startMusic(rnd);
+                                startMusic(rnd, { manual: true });
                               }}
                               className="py-2 px-3 rounded-full bg-[#132535] border border-[#3a5874]/55 text-slate-100 hover:border-sky-300/50 font-semibold cursor-pointer"
                             >
@@ -3480,26 +4386,42 @@ export default function App() {
               </section>
 
               {/* ĐÀI BÌNH CHỌN SKILL */}
-              <section
-                id="skill-poll-arena"
-                className={`rounded-3xl p-3.5 border space-y-3 ${theme.cardBg}`}
-              >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <Flame className="w-4 h-4 text-amber-400" />
-                      <h2 className="font-display-serif text-xl font-bold text-[#fff5e0]">
-                        {skillPoll.title}
-                      </h2>
+              {isPollEnabled && (
+                <section
+                  id="skill-poll-arena"
+                  className={`rounded-3xl p-3.5 border space-y-3 ${theme.cardBg}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Flame className="w-4 h-4 text-amber-400 shrink-0" />
+                        <h2 className="font-display-serif text-xl font-bold text-[#fff5e0]">
+                          {skillPoll.title}
+                        </h2>
+                      </div>
+                      <p className="text-[11px] text-slate-300">
+                        {skillPoll.subtitle}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-300">
-                      {skillPoll.subtitle}
-                    </p>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isOwnerUnlocked && (
+                        <button
+                          type="button"
+                          disabled={togglingPollEnabled}
+                          onClick={() => {
+                            void handleTogglePollEnabled(false);
+                          }}
+                          title="Tắt và ẩn Đài Bình Chọn khỏi trang chủ (mở lại trong Quản Trị -> Vote Skill)"
+                          className="px-2.5 py-1 rounded-full bg-rose-950/70 hover:bg-rose-800/80 border border-rose-400/40 text-[10px] text-rose-100 font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        >
+                          Ẩn đài
+                        </button>
+                      )}
+                      <span className="px-2.5 py-1 rounded-full bg-black/35 border border-white/10 text-[10px] text-[#fde68a] font-semibold whitespace-nowrap">
+                        {totalPollVotes} phiếu
+                      </span>
+                    </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-black/35 border border-white/10 text-[10px] text-[#fde68a] font-semibold whitespace-nowrap shrink-0">
-                    {totalPollVotes} phiếu
-                  </span>
-                </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
@@ -3602,6 +4524,7 @@ export default function App() {
                   />
                 </div>
               </section>
+              )}
 
               {/* TÌM KIẾM & TAG LỌC */}
               <div className="space-y-2.5">
@@ -3872,19 +4795,21 @@ export default function App() {
                   <ArrowUp className="w-4 h-4" />
                 </button>
 
-                <button
-                  type="button"
-                  aria-label="Đi tới Đài Bình Chọn"
-                  onClick={() =>
-                    document
-                      .getElementById('skill-poll-arena')
-                      ?.scrollIntoView({ behavior: 'smooth' })
-                  }
-                  title="Đài bình chọn"
-                  className="w-9 h-9 rounded-full bg-white/10 text-amber-300 flex items-center justify-center cursor-pointer"
-                >
-                  <Flame className="w-4 h-4" />
-                </button>
+                {isPollEnabled && (
+                  <button
+                    type="button"
+                    aria-label="Đi tới Đài Bình Chọn"
+                    onClick={() =>
+                      document
+                        .getElementById('skill-poll-arena')
+                        ?.scrollIntoView({ behavior: 'smooth' })
+                    }
+                    title="Đài bình chọn"
+                    className="w-9 h-9 rounded-full bg-white/10 text-amber-300 flex items-center justify-center cursor-pointer"
+                  >
+                    <Flame className="w-4 h-4" />
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -4075,6 +5000,8 @@ export default function App() {
             onPurgeDemos={handlePurgeDemos}
             onStartEditSample={handleStartEditSample}
             onQuickUpdateSamplePrice={handleQuickUpdateSamplePrice}
+            onQuickReplaceSampleVideo={handleQuickReplaceSampleVideo}
+            replacingVideoId={replacingVideoId}
             onDeleteSample={handleDeleteSample}
             pollTitleDraft={pollTitleDraft}
             setPollTitleDraft={setPollTitleDraft}
@@ -4094,6 +5021,11 @@ export default function App() {
             }}
             onPickPollAlbumVideo={handlePickPollAlbumVideo}
             onSavePollConfig={handleSavePollConfig}
+            pollEnabled={isPollEnabled}
+            togglingPollEnabled={togglingPollEnabled}
+            onTogglePollEnabled={(next) => {
+              void handleTogglePollEnabled(next);
+            }}
             pendingTrackFileName={pendingTrackFileName}
             newTrackTitle={newTrackTitle}
             setNewTrackTitle={setNewTrackTitle}
@@ -4105,7 +5037,7 @@ export default function App() {
             onSaveNewMusicTrack={handleSaveNewMusicTrack}
             onPlayCustomTrack={(idx) => {
               setTrackIndex(idx);
-              startMusic(idx);
+              startMusic(idx, { manual: true });
             }}
             onDeleteCustomTrack={handleDeleteCustomTrack}
             ordersInbox={ordersInbox}
@@ -4122,10 +5054,18 @@ export default function App() {
             cloudinaryConfigured={cloudinaryConfigured}
             localUnsyncedCount={localUnsyncedSamples.length}
             hasUnsyncedPollVideos={hasUnsyncedPollVideos}
+            otherCloudSampleCount={otherCloudSamples.length}
+            hasOtherCloudPollVideos={hasOtherCloudPollVideos}
             bulkSyncing={bulkSyncing}
             bulkSyncProgress={bulkSyncProgress}
             onStartBulkCloudSync={() => {
               void handleStartBulkCloudSync();
+            }}
+            onStartCloudToCloudMigration={() => {
+              void handleStartCloudToCloudMigration();
+            }}
+            onBatchAutoMatchAlbumVideos={(files) => {
+              void handleBatchAutoMatchVideosFromAlbum(files);
             }}
             onCancelBulkCloudSync={handleCancelBulkCloudSync}
             savingPoll={savingPoll}
