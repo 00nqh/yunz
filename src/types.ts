@@ -18,7 +18,60 @@ export type ActiveModalType =
   | 'vipPrompt'
   | 'paymentCheckout';
 
-export type StudioTabType = 'upload' | 'manage' | 'poll' | 'music' | 'orders' | 'settings';
+export type StudioTabType =
+  | 'upload'
+  | 'manage'
+  | 'event'
+  | 'poll'
+  | 'music'
+  | 'orders'
+  | 'settings';
+
+export type PavilionEventMode = 'share_code' | 'bulk_discount' | 'both';
+
+export type PavilionEventDiscountScope =
+  | 'flat_price'
+  | 'exact_price'
+  | 'min_price'
+  | 'amount_off';
+
+export type SampleDiscountBucket = 'skill' | 'intro' | 'pj';
+
+export interface PavilionEvent {
+  eventId: string;
+  enabled: boolean;
+  title: string;
+  description: string;
+  startAtMs: number;
+  endAtMs: number;
+  mode: PavilionEventMode;
+  hideWhenEnded: boolean;
+  skillDiscountEnabled: boolean;
+  discountMinQty: number;
+  discountFromPriceK: number;
+  discountToPriceK: number;
+  discountScope: PavilionEventDiscountScope;
+  introDiscountEnabled: boolean;
+  introDiscountMinQty: number;
+  introDiscountFromPriceK: number;
+  introDiscountToPriceK: number;
+  introDiscountScope: PavilionEventDiscountScope;
+  pjDiscountEnabled: boolean;
+  pjDiscountMinQty: number;
+  pjDiscountFromPriceK: number;
+  pjDiscountToPriceK: number;
+  pjDiscountScope: PavilionEventDiscountScope;
+  shareLabel: string;
+  sharePreviewVideoUrl: string;
+  hasShareReward: boolean;
+}
+
+export interface PavilionEventReward {
+  eventId: string;
+  qrUrls: string[];
+  drvUrl: string;
+  note: string;
+}
 
 export type GuestbookTabType = 'notes' | 'top' | 'lookup';
 

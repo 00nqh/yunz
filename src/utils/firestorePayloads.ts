@@ -4,6 +4,10 @@ import type {
   DeliveredCodeItem,
   GuestNote,
   OrderTicket,
+  PavilionEvent,
+  PavilionEventDiscountScope,
+  PavilionEventMode,
+  PavilionEventReward,
   PavilionSettings,
   SampleCodeType,
   SampleItem,
@@ -402,3 +406,168 @@ export function buildCustomTrackFirestoreFields(track: CustomTrackRecord) {
     isPublic: true,
   };
 }
+
+const VALID_EVENT_MODES: readonly PavilionEventMode[] = [
+  'share_code',
+  'bulk_discount',
+  'both',
+];
+
+const VALID_EVENT_SCOPES: readonly PavilionEventDiscountScope[] = [
+  'flat_price',
+  'exact_price',
+  'min_price',
+  'amount_off',
+];
+
+function sanitizeTierFields(
+  enabled: boolean,
+  rawMinQty: number,
+  rawFromK: number,
+  rawToK: number,
+  rawScope: PavilionEventDiscountScope,
+  defaultMinQty: number,
+  defaultFromK: number,
+  defaultToK: number,
+  defaultScope: PavilionEventDiscountScope,
+  enforceReduction: boolean
+) {
+  const scope: PavilionEventDiscountScope = VALID_EVENT_SCOPES.includes(rawScope)
+    ? rawScope
+    : defaultScope;
+  const minQty = Math.min(
+    30,
+    Math.max(1, Math.floor(Number(rawMinQty) || defaultMinQty))
+  );
+  let toPriceK = Math.min(
+    100000,
+    Math.max(1, Math.floor(Number(rawToK) || defaultToK))
+  );
+  let fromPriceK = Math.min(
+    100000,
+    Math.max(
+      1,
+      Math.floor(
+        Number(rawFromK) ||
+          (scope === 'flat_price' ? Math.max(toPriceK + 1, defaultFromK) : defaultFromK)
+      )
+    )
+  );
+  if (
+    enforceReduction &&
+    enabled &&
+    scope !== 'flat_price' &&
+    scope !== 'amount_off' &&
+    toPriceK >= fromPriceK
+  ) {
+    fromPriceK = Math.max(2, fromPriceK);
+    toPriceK = Math.max(1, fromPriceK - 1);
+  }
+  return { enabled, minQty, fromPriceK, toPriceK, scope };
+}
+
+export function buildPavilionEventFirestoreFields(event: PavilionEvent) {
+  const mode: PavilionEventMode = VALID_EVENT_MODES.includes(event.mode)
+    ? event.mode
+    : 'bulk_discount';
+  const isDiscountMode = mode !== 'share_code';
+
+  const nowMs = Date.now();
+  const rawStart = Math.floor(Number(event.startAtMs) || nowMs);
+  const startAtMs = rawStart > 0 ? rawStart : nowMs;
+  const rawEnd = Math.floor(Number(event.endAtMs) || startAtMs + 3600000);
+  const endAtMs = Math.max(startAtMs + 60000, rawEnd);
+
+  let skillOn = event.skillDiscountEnabled !== false;
+  const introOn = Boolean(event.introDiscountEnabled);
+  const pjOn = Boolean(event.pjDiscountEnabled);
+  if (isDiscountMode && !skillOn && !introOn && !pjOn) {
+    skillOn = true;
+  }
+
+  const skillTier = sanitizeTierFields(
+    skillOn,
+    event.discountMinQty,
+    event.discountFromPriceK,
+    event.discountToPriceK,
+    event.discountScope,
+    3,
+    7,
+    5,
+    'flat_price',
+    isDiscountMode
+  );
+  const introTier = sanitizeTierFields(
+    introOn,
+    event.introDiscountMinQty,
+    event.introDiscountFromPriceK,
+    event.introDiscountToPriceK,
+    event.introDiscountScope,
+    1,
+    20,
+    15,
+    'flat_price',
+    isDiscountMode
+  );
+  const pjTier = sanitizeTierFields(
+    pjOn,
+    event.pjDiscountMinQty,
+    event.pjDiscountFromPriceK,
+    event.pjDiscountToPriceK,
+    event.pjDiscountScope,
+    1,
+    45,
+    35,
+    'flat_price',
+    isDiscountMode
+  );
+
+  return {
+    eventId: sanitizeFirestoreId(event.eventId || 'evt_default', 'evt'),
+    enabled: Boolean(event.enabled),
+    title:
+      truncateString(event.title || 'Sự Kiện Vân Điệp Các', 140) ||
+      'Sự Kiện Vân Điệp Các',
+    description: truncateString(event.description || '', 600),
+    startAtMs,
+    endAtMs,
+    mode,
+    hideWhenEnded: Boolean(event.hideWhenEnded),
+    skillDiscountEnabled: skillTier.enabled,
+    discountMinQty: skillTier.minQty,
+    discountFromPriceK: skillTier.fromPriceK,
+    discountToPriceK: skillTier.toPriceK,
+    discountScope: skillTier.scope,
+    introDiscountEnabled: introTier.enabled,
+    introDiscountMinQty: introTier.minQty,
+    introDiscountFromPriceK: introTier.fromPriceK,
+    introDiscountToPriceK: introTier.toPriceK,
+    introDiscountScope: introTier.scope,
+    pjDiscountEnabled: pjTier.enabled,
+    pjDiscountMinQty: pjTier.minQty,
+    pjDiscountFromPriceK: pjTier.fromPriceK,
+    pjDiscountToPriceK: pjTier.toPriceK,
+    pjDiscountScope: pjTier.scope,
+    shareLabel: truncateString(event.shareLabel || '', 140),
+    sharePreviewVideoUrl: sanitizeExternalUrl(event.sharePreviewVideoUrl, 1500),
+    hasShareReward: Boolean(event.hasShareReward),
+  };
+}
+
+export function buildPavilionEventRewardFirestoreFields(
+  reward: PavilionEventReward
+) {
+  const qrUrls = Array.isArray(reward.qrUrls)
+    ? reward.qrUrls
+        .map((u) => sanitizeExternalUrl(u, 1500))
+        .filter((u) => u.length > 0)
+        .slice(0, 10)
+    : [];
+  return {
+    eventId: sanitizeFirestoreId(reward.eventId || 'evt_default', 'evt'),
+    qrUrls,
+    drvUrl: sanitizeExternalUrl(reward.drvUrl, 1500),
+    note: truncateString(reward.note || '', 1000),
+  };
+}
+

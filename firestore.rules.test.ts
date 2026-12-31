@@ -122,3 +122,53 @@ test('Dirty Dozen #10, #11, #12: enforces isValidId, server request.time timesta
   assert.match(rulesText, /incoming\(\)\.updatedAt == request\.time/);
   assert.match(rulesText, /isSafeOptionalUrl/);
 });
+
+test('Order serviceName bound is >= 1 .. <= 100 and no duplicate upper-bound size() typos exist', () => {
+  assert.match(
+    rulesText,
+    /data\.serviceName is string && data\.serviceName\.size\(\) >= 1 && data\.serviceName\.size\(\) <= 100/
+  );
+  const duplicateUpperBoundPattern =
+    /([a-zA-Z0-9_.]+)\.size\(\)\s*<=\s*(\d+)\s*&&\s*\1\.size\(\)\s*<=\s*(\d+)/g;
+  assert.equal(
+    duplicateUpperBoundPattern.test(rulesText),
+    false,
+    'Found duplicate <= size() bound typo instead of >= min && <= max'
+  );
+  const rangePattern =
+    /([a-zA-Z0-9_.]+)\.size\(\)\s*>=\s*(\d+)\s*&&\s*\1\.size\(\)\s*<=\s*(\d+)/g;
+  let matchCount = 0;
+  for (const m of rulesText.matchAll(rangePattern)) {
+    const minVal = Number(m[2]);
+    const maxVal = Number(m[3]);
+    assert.ok(
+      minVal <= maxVal,
+      `Invalid size() range for ${m[1]}: ${minVal}..${maxVal}`
+    );
+    matchCount += 1;
+  }
+  assert.ok(matchCount >= 15, 'Expected at least 15 >= min && <= max size() checks');
+});
+
+test('Pavilion events enforce Admin-only writes, category-isolated Intro/Pj discount bounds, and strict server request.time window on /events/active_reward', () => {
+  assert.match(
+    rulesText,
+    /match \/events\/active\s*\{[\s\S]*?isValidPavilionEvent\(incoming\(\)\)[\s\S]*?incoming\(\)\.updatedAt == request\.time[\s\S]*?isAdmin\(\);/
+  );
+  assert.match(
+    rulesText,
+    /function isValidEventDiscountScope\(scope\)\s*\{\s*return scope in \['flat_price', 'exact_price', 'min_price', 'amount_off'\];\s*\}/
+  );
+  assert.match(rulesText, /'introDiscountEnabled'/);
+  assert.match(rulesText, /'pjDiscountEnabled'/);
+  assert.match(
+    rulesText,
+    /match \/events\/active_reward\s*\{[\s\S]*?allow get: if isAdmin\(\) \|\| isActiveEventShareWindow\(\);/
+  );
+  assert.match(
+    rulesText,
+    /function isActiveEventShareWindow\(\)[\s\S]*?request\.time >= get\(\/databases\/\$\(database\)\/documents\/events\/active\)\.data\.startAt[\s\S]*?request\.time <= get\(\/databases\/\$\(database\)\/documents\/events\/active\)\.data\.endAt/
+  );
+});
+
+

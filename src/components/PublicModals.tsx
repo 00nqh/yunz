@@ -18,6 +18,11 @@ import {
   type FortuneMissBlessing,
 } from '../utils/logic';
 import { formatVnd, isBankPaymentConfigured } from '../utils/payment';
+import {
+  calculateCheckoutPricingBreakdown,
+  calculateSampleEffectivePriceK,
+  describeEventDiscountRulesListVi,
+} from '../utils/pavilionEvent';
 import type {
   ActiveModalType,
   AspectRatioOption,
@@ -25,6 +30,7 @@ import type {
   GuestbookTabType,
   OrderServiceId,
   OrderTicket,
+  PavilionEvent,
   PavilionSettings,
   QrAsset,
   SampleItem,
@@ -106,6 +112,8 @@ export interface PublicModalsProps {
   onOpenSavedReceipts?: () => void;
 
   // Skill Shop (Nơi Mua Skill)
+  activeEvent?: PavilionEvent | null;
+  eventNowMs?: number;
   selectedSkillIds: string[];
   selectedSkillObjects: SampleItem[];
   onToggleUniqueSkill: (sample: SampleItem) => void;
@@ -202,6 +210,8 @@ export function PublicModals({
   startingPayment = false,
   savedReceiptsCount = 0,
   onOpenSavedReceipts,
+  activeEvent = null,
+  eventNowMs = Date.now(),
   selectedSkillIds,
   selectedSkillObjects,
   onToggleUniqueSkill,
@@ -260,6 +270,17 @@ export function PublicModals({
         SHOWCASE_PAGE_SIZE
       ),
     [filteredSkillShopSamples, skillShopVisibleCount]
+  );
+
+  const skillShopPricing = useMemo(
+    () =>
+      calculateCheckoutPricingBreakdown(
+        selectedSkillObjects,
+        skillNeedPrivacy,
+        activeEvent,
+        eventNowMs
+      ),
+    [selectedSkillObjects, skillNeedPrivacy, activeEvent, eventNowMs]
   );
 
   if (!activeModal) return null;
@@ -1260,6 +1281,85 @@ export function PublicModals({
                 noValidate
                 className="space-y-3 text-xs"
               >
+                {/* Thông báo ưu đãi Sự Kiện (chỉ hiện khi sự kiện giảm giá đang trong thời hạn) */}
+                {activeEvent &&
+                  skillShopPricing.eventDiscountActiveNow &&
+                  (() => {
+                    const ruleList = describeEventDiscountRulesListVi(activeEvent);
+                    const appliedParts: string[] = [];
+                    if (skillShopPricing.discountedByBucket.skill > 0) {
+                      appliedParts.push(
+                        `${skillShopPricing.discountedByBucket.skill} code Skill/Màu`
+                      );
+                    }
+                    if (skillShopPricing.discountedByBucket.intro > 0) {
+                      appliedParts.push(
+                        `${skillShopPricing.discountedByBucket.intro} mẫu Intro`
+                      );
+                    }
+                    if (skillShopPricing.discountedByBucket.pj > 0) {
+                      appliedParts.push(
+                        `${skillShopPricing.discountedByBucket.pj} mẫu Pj`
+                      );
+                    }
+                    return (
+                      <div
+                        className={`rounded-2xl p-2.5 border text-[11px] leading-snug space-y-1 ${
+                          skillShopPricing.discountApplied
+                            ? 'bg-emerald-950/55 border-emerald-400/50 text-emerald-100'
+                            : 'bg-amber-950/45 border-[#e6be70]/45 text-amber-100'
+                        }`}
+                      >
+                        {skillShopPricing.discountApplied ? (
+                          <div className="space-y-1">
+                            <p className="font-semibold">
+                              Đã áp dụng <strong>{activeEvent.title}</strong>: Giảm giá{' '}
+                              <strong>{appliedParts.join(' + ')}</strong> (Tiết kiệm{' '}
+                              <strong className="text-emerald-300 tabular-nums">
+                                {formatVnd(skillShopPricing.savedVnd)}
+                              </strong>
+                              )!
+                            </p>
+                            {ruleList.length > 1 && (
+                              <ul className="space-y-0.5 text-[10px] text-emerald-200/85 pt-0.5 border-t border-emerald-400/20">
+                                {ruleList.map((r) => (
+                                  <li key={r.bucket}>
+                                    <strong className="text-[#fde68a]">
+                                      {r.categoryLabel}
+                                    </strong>{' '}
+                                    · {r.ruleText}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            <p className="font-bold text-[#fff7e8]">
+                              {activeEvent.title}
+                            </p>
+                            <ul className="space-y-0.5">
+                              {ruleList.map((r) => (
+                                <li key={r.bucket}>
+                                  <strong className="text-[#fde68a]">
+                                    {r.categoryLabel}
+                                  </strong>{' '}
+                                  · {r.ruleText}
+                                </li>
+                              ))}
+                            </ul>
+                            {skillShopPricing.remainingQtyForDiscount > 0 && (
+                              <p className="text-[10px] text-[#fde68a] font-semibold">
+                                Chọn thêm {skillShopPricing.remainingQtyForDiscount} mẫu
+                                để kích hoạt giá ưu đãi!
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                 {/* Lọc loại skill */}
                 <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
                   {SKILL_SHOP_CATEGORIES.map((cat) => (
@@ -1279,9 +1379,20 @@ export function PublicModals({
                 </div>
 
                 {/* Danh sách chọn skill (tối đa 6 mỗi lượt, mỗi cái chỉ bật/tắt 1/1) */}
-                <div className="grid grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-0.5">
+                <div className="grid grid-cols-3 gap-2 max-h-64 sm:max-h-72 overflow-y-auto pr-0.5">
                   {skillShopPage.visibleItems.map((s) => {
                     const picked = selectedSkillIds.includes(s.id);
+                    const origK = s.price && s.price > 0 ? Math.floor(s.price) : 0;
+                    const effK = picked
+                      ? calculateSampleEffectivePriceK(
+                          origK,
+                          skillShopPricing.qtyContext,
+                          activeEvent,
+                          eventNowMs,
+                          s.category
+                        )
+                      : origK;
+                    const itemDiscounted = picked && effK > 0 && effK < origK;
                     return (
                       <button
                         key={s.id}
@@ -1313,8 +1424,24 @@ export function PublicModals({
                           )}
                         </div>
                         <div className="p-1.5 bg-black/50 text-center space-y-0.5">
-                          <p className="text-[10px] font-bold text-[#fde68a] truncate">
-                            {s.code} • {s.price && s.price > 0 ? `${s.price}k` : 'Chưa có giá'}
+                          <p className="text-[10px] font-bold text-[#fde68a] leading-tight tabular-nums flex flex-wrap items-center justify-center gap-x-1">
+                            <span className="whitespace-nowrap">
+                              {s.code} · {s.category}
+                            </span>
+                            <span className="whitespace-nowrap">
+                              {itemDiscounted ? (
+                                <>
+                                  <span className="line-through text-slate-400 mr-0.5">
+                                    {origK}k
+                                  </span>
+                                  <span className="text-emerald-300">{effK}k</span>
+                                </>
+                              ) : origK > 0 ? (
+                                `· ${origK}k`
+                              ) : (
+                                '· Chưa có giá'
+                              )}
+                            </span>
                           </p>
                           <p className="text-[9px] text-slate-300 truncate">
                             {s.title}
@@ -1345,11 +1472,20 @@ export function PublicModals({
                     </strong>{' '}
                     (mỗi mẫu x1{skillNeedPrivacy ? ' • gồm +10k Privacy' : ''})
                   </span>
-                  <span className="font-bold text-[#fde68a] text-right">
-                    {skillShopExactVnd >= 1000
-                      ? formatVnd(skillShopExactVnd)
-                      : skillShopEstimateText}
-                  </span>
+                  <div className="text-right shrink-0">
+                    {skillShopPricing.discountApplied &&
+                      skillShopPricing.originalTotalVnd >
+                        skillShopPricing.exactTotalVnd && (
+                        <span className="block text-[10px] line-through text-slate-400">
+                          {formatVnd(skillShopPricing.originalTotalVnd)}
+                        </span>
+                      )}
+                    <span className="font-bold text-[#fde68a]">
+                      {skillShopExactVnd >= 1000
+                        ? formatVnd(skillShopExactVnd)
+                        : skillShopEstimateText}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="space-y-2.5">

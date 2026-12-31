@@ -19,6 +19,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   increment,
   limit,
   onSnapshot,
@@ -29,6 +30,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  DEFAULT_EVENT,
   DEFAULT_POLL,
   FILTER_TAGS,
   INITIAL_DEMO_SAMPLES,
@@ -54,12 +56,15 @@ import type {
   GuestbookTabType,
   OrderServiceId,
   OrderTicket,
+  PavilionEvent,
+  PavilionEventReward,
   PavilionSettings,
   PaymentSession,
   PlayableTrack,
   QrAsset,
   SampleCodeType,
   SampleItem,
+  SampleVaultSecret,
   SavedPaymentReceipt,
   SkillPoll,
   StudioTabType,
@@ -69,6 +74,8 @@ import {
   buildCustomTrackFirestoreFields,
   buildGuestNoteFirestoreFields,
   buildOrderFirestoreFields,
+  buildPavilionEventFirestoreFields,
+  buildPavilionEventRewardFirestoreFields,
   buildPavilionSettingsFields,
   buildPaymentSessionCreateFields,
   buildPollFirestoreFields,
@@ -111,7 +118,6 @@ import {
   DAILY_FORTUNE_LIMIT,
   calculateOrderEstimate,
   calculatePollPercentages,
-  calculateSkillShopEstimate,
   composeJadeOrderIdea,
   consumeFortuneDraw,
   doesOrderServiceHavePrivacy,
@@ -150,11 +156,31 @@ import {
   saveMediaBlob,
 } from './utils/storage';
 import { sharedVideoCoordinator } from './utils/videoPlaybackManager';
+import {
+  autoFillUnmatchedQrItemsInOrder,
+  matchBatchQrCandidatesToSamples,
+  selectSamplesNeedingQrRecovery,
+} from './utils/qrBatchMatch';
+import {
+  revokeScannedQrPreviews,
+  scanAlbumQrImageFiles,
+} from './utils/qrImageScanner';
 import { CelestialBackdropCanvas } from './components/CelestialBackdropCanvas';
 import { CultivationSampleViewport } from './components/CultivationSampleViewport';
 import { PublicModals } from './components/PublicModals';
 import { AdminModals } from './components/AdminModals';
+import type { AdminEventDraftState } from './components/AdminEventTabPanel';
+import { PavilionEventSection } from './components/PavilionEventSection';
+import type { StagedQrReviewRow } from './components/BulkQrRecoveryPanel';
 import { PaymentCheckoutModal } from './components/PaymentCheckoutModal';
+import {
+  calculateCheckoutPricingBreakdown,
+  formatOrderSkillLabelWithEvent,
+  normalizePavilionEvent,
+  parseDatetimeLocalToMs,
+  toDatetimeLocalInputValue,
+  validateAdminEventDraft,
+} from './utils/pavilionEvent';
 
 function timestampToMs(val: unknown): number {
   if (val instanceof Timestamp) return val.toMillis();
@@ -286,6 +312,47 @@ export default function App() {
     safeGetStorage<Record<string, 'left' | 'right'>>('vdc_voted_polls_v3', {})
   );
   const voteLockRef = useRef(false);
+
+  /* -------------------- MỤC SỰ KIỆN CÓ THỜI HẠN -------------------- */
+  const [pavilionEvent, setPavilionEvent] = useState<PavilionEvent>(() =>
+    normalizePavilionEvent(
+      safeGetStorage<Partial<PavilionEvent>>('vdc_active_event_v1', DEFAULT_EVENT)
+    )
+  );
+  const [eventNowMs, setEventNowMs] = useState<number>(() => Date.now());
+  const [eventDraft, setEventDraft] = useState<AdminEventDraftState>(() => ({
+    enabled: pavilionEvent.enabled,
+    title: pavilionEvent.title,
+    description: pavilionEvent.description,
+    startLocalInput: toDatetimeLocalInputValue(pavilionEvent.startAtMs),
+    endLocalInput: toDatetimeLocalInputValue(pavilionEvent.endAtMs),
+    mode: pavilionEvent.mode,
+    hideWhenEnded: pavilionEvent.hideWhenEnded,
+    skillDiscountEnabled: pavilionEvent.skillDiscountEnabled,
+    discountMinQty: String(pavilionEvent.discountMinQty),
+    discountFromPriceK: String(pavilionEvent.discountFromPriceK),
+    discountToPriceK: String(pavilionEvent.discountToPriceK),
+    discountScope: 'flat_price',
+    introDiscountEnabled: pavilionEvent.introDiscountEnabled,
+    introDiscountMinQty: String(pavilionEvent.introDiscountMinQty),
+    introDiscountFromPriceK: String(pavilionEvent.introDiscountFromPriceK),
+    introDiscountToPriceK: String(pavilionEvent.introDiscountToPriceK),
+    introDiscountScope: 'flat_price',
+    pjDiscountEnabled: pavilionEvent.pjDiscountEnabled,
+    pjDiscountMinQty: String(pavilionEvent.pjDiscountMinQty),
+    pjDiscountFromPriceK: String(pavilionEvent.pjDiscountFromPriceK),
+    pjDiscountToPriceK: String(pavilionEvent.pjDiscountToPriceK),
+    pjDiscountScope: 'flat_price',
+    shareLabel: pavilionEvent.shareLabel,
+    sharePreviewVideoUrl: pavilionEvent.sharePreviewVideoUrl,
+    shareQrUrlsText: '',
+    shareDrvUrl: '',
+    shareNote: '',
+  }));
+  const [pendingEventQrFiles, setPendingEventQrFiles] = useState<File[]>([]);
+  const [savingEvent, setSavingEvent] = useState(false);
+  const [togglingEvent, setTogglingEvent] = useState(false);
+  const [eventFormError, setEventFormError] = useState('');
 
   /* -------------------- MODAL CÔNG KHAI -------------------- */
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
@@ -455,6 +522,34 @@ export default function App() {
     [skillPoll, settings.cloudinaryCloudName]
   );
 
+  const [vaultBySampleId, setVaultBySampleId] = useState<
+    Record<string, SampleVaultSecret>
+  >({});
+  const [replacingQrId, setReplacingQrId] = useState<string | null>(null);
+  const [scanningQrBatch, setScanningQrBatch] = useState(false);
+  const [uploadingQrBatch, setUploadingQrBatch] = useState(false);
+  const [qrBatchProgress, setQrBatchProgress] = useState<{
+    current: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const [stagedQrRows, setStagedQrRows] = useState<StagedQrReviewRow[]>([]);
+  const [skippedNonQrCount, setSkippedNonQrCount] = useState(0);
+  const [skippedDuplicateQrCount, setSkippedDuplicateQrCount] = useState(0);
+  const qrBatchAbortRef = useRef(false);
+  const stagedQrRowsCleanupRef = useRef<StagedQrReviewRow[]>([]);
+  stagedQrRowsCleanupRef.current = stagedQrRows;
+
+  const samplesNeedingQr = useMemo(
+    () =>
+      selectSamplesNeedingQrRecovery(
+        samples,
+        vaultBySampleId,
+        settings.cloudinaryCloudName
+      ),
+    [samples, vaultBySampleId, settings.cloudinaryCloudName]
+  );
+
   const [pollTitleDraft, setPollTitleDraft] = useState(skillPoll.title);
   const [pollSubDraft] = useState(skillPoll.subtitle);
   const [pollLeftNameDraft, setPollLeftNameDraft] = useState(skillPoll.leftName);
@@ -610,6 +705,20 @@ export default function App() {
     () => safeSetStorage('vdc_fortune_daily_v1', fortuneDailyState),
     [fortuneDailyState]
   );
+  useEffect(
+    () => safeSetStorage('vdc_active_event_v1', pavilionEvent),
+    [pavilionEvent]
+  );
+
+  // Tick live clock every 1s ONLY when an event is enabled or Admin Event tab is open
+  useEffect(() => {
+    setEventNowMs(Date.now());
+    if (!pavilionEvent.enabled && !showAdminModal) return;
+    const timer = setInterval(() => {
+      setEventNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [pavilionEvent.enabled, showAdminModal]);
 
   // Firebase Auth Readiness & Owner RBAC check
   useEffect(() => {
@@ -840,12 +949,77 @@ export default function App() {
       }
     );
 
+    const unsubEvent = onSnapshot(
+      doc(db, 'events', 'active'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const d = snap.data();
+        const resolvedStartMs =
+          typeof d.startAtMs === 'number' && d.startAtMs > 0
+            ? d.startAtMs
+            : timestampToMs(d.startAt);
+        const resolvedEndMs =
+          typeof d.endAtMs === 'number' && d.endAtMs > 0
+            ? d.endAtMs
+            : timestampToMs(d.endAt);
+        const nextEvt = normalizePavilionEvent({
+          eventId: typeof d.eventId === 'string' ? d.eventId : DEFAULT_EVENT.eventId,
+          enabled: Boolean(d.enabled),
+          title: typeof d.title === 'string' ? d.title : DEFAULT_EVENT.title,
+          description:
+            typeof d.description === 'string' ? d.description : DEFAULT_EVENT.description,
+          startAtMs: resolvedStartMs,
+          endAtMs: resolvedEndMs,
+          mode: d.mode as PavilionEvent['mode'],
+          hideWhenEnded:
+            typeof d.hideWhenEnded === 'boolean'
+              ? d.hideWhenEnded
+              : DEFAULT_EVENT.hideWhenEnded,
+          skillDiscountEnabled:
+            typeof d.skillDiscountEnabled === 'boolean'
+              ? d.skillDiscountEnabled
+              : DEFAULT_EVENT.skillDiscountEnabled,
+          discountMinQty: Number(d.discountMinQty),
+          discountFromPriceK: Number(d.discountFromPriceK),
+          discountToPriceK: Number(d.discountToPriceK),
+          discountScope: d.discountScope as PavilionEvent['discountScope'],
+          introDiscountEnabled:
+            typeof d.introDiscountEnabled === 'boolean'
+              ? d.introDiscountEnabled
+              : DEFAULT_EVENT.introDiscountEnabled,
+          introDiscountMinQty: Number(d.introDiscountMinQty),
+          introDiscountFromPriceK: Number(d.introDiscountFromPriceK),
+          introDiscountToPriceK: Number(d.introDiscountToPriceK),
+          introDiscountScope:
+            d.introDiscountScope as PavilionEvent['introDiscountScope'],
+          pjDiscountEnabled:
+            typeof d.pjDiscountEnabled === 'boolean'
+              ? d.pjDiscountEnabled
+              : DEFAULT_EVENT.pjDiscountEnabled,
+          pjDiscountMinQty: Number(d.pjDiscountMinQty),
+          pjDiscountFromPriceK: Number(d.pjDiscountFromPriceK),
+          pjDiscountToPriceK: Number(d.pjDiscountToPriceK),
+          pjDiscountScope: d.pjDiscountScope as PavilionEvent['pjDiscountScope'],
+          shareLabel: typeof d.shareLabel === 'string' ? d.shareLabel : '',
+          sharePreviewVideoUrl:
+            typeof d.sharePreviewVideoUrl === 'string' ? d.sharePreviewVideoUrl : '',
+          hasShareReward: Boolean(d.hasShareReward),
+        });
+        setPavilionEvent(nextEvt);
+        setEventNowMs(Date.now());
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'events/active');
+      }
+    );
+
     return () => {
       unsubSettings();
       unsubPoll();
       unsubSamples();
       unsubNotes();
       unsubTracks();
+      unsubEvent();
     };
   }, [authReady]);
 
@@ -945,6 +1119,92 @@ export default function App() {
       unsubOrders();
     };
   }, [authReady, isOwnerUnlocked]);
+
+  // Hydrate /sampleVault secrets when Admin opens Động Phủ Chủ Các so broken/old-cloud QRs are detected accurately
+  useEffect(() => {
+    if (!authReady || !isOwnerUnlocked) {
+      setVaultBySampleId({});
+      return;
+    }
+    if (!showAdminModal) return;
+
+    let cancelled = false;
+    void getDocs(query(collection(db, 'sampleVault'), limit(300)))
+      .then((snap) => {
+        if (cancelled) return;
+        const map: Record<string, SampleVaultSecret> = {};
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          map[docSnap.id] = {
+            sampleId: String(d.sampleId || docSnap.id),
+            qrUrls: Array.isArray(d.qrUrls)
+              ? d.qrUrls.filter((u): u is string => typeof u === 'string')
+              : [],
+            drvUrl: typeof d.drvUrl === 'string' ? d.drvUrl : '',
+            deliveryNote:
+              typeof d.deliveryNote === 'string' ? d.deliveryNote : '',
+            updatedAtMs: timestampToMs(d.updatedAt),
+          };
+        });
+        setVaultBySampleId(map);
+      })
+      .catch(() => {
+        // Non-fatal: individual edits still fetch per-sample vault doc
+      });
+
+    // Hydrate Admin Event draft + time-locked event reward secrets (/events/active_reward)
+    setEventFormError('');
+    setPendingEventQrFiles([]);
+    setEventDraft((prev) => ({
+      ...prev,
+      enabled: pavilionEvent.enabled,
+      title: pavilionEvent.title,
+      description: pavilionEvent.description,
+      startLocalInput: toDatetimeLocalInputValue(pavilionEvent.startAtMs),
+      endLocalInput: toDatetimeLocalInputValue(pavilionEvent.endAtMs),
+      mode: pavilionEvent.mode,
+      hideWhenEnded: pavilionEvent.hideWhenEnded,
+      skillDiscountEnabled: pavilionEvent.skillDiscountEnabled,
+      discountMinQty: String(pavilionEvent.discountMinQty),
+      discountFromPriceK: String(pavilionEvent.discountFromPriceK),
+      discountToPriceK: String(pavilionEvent.discountToPriceK),
+      discountScope: 'flat_price',
+      introDiscountEnabled: pavilionEvent.introDiscountEnabled,
+      introDiscountMinQty: String(pavilionEvent.introDiscountMinQty),
+      introDiscountFromPriceK: String(pavilionEvent.introDiscountFromPriceK),
+      introDiscountToPriceK: String(pavilionEvent.introDiscountToPriceK),
+      introDiscountScope: 'flat_price',
+      pjDiscountEnabled: pavilionEvent.pjDiscountEnabled,
+      pjDiscountMinQty: String(pavilionEvent.pjDiscountMinQty),
+      pjDiscountFromPriceK: String(pavilionEvent.pjDiscountFromPriceK),
+      pjDiscountToPriceK: String(pavilionEvent.pjDiscountToPriceK),
+      pjDiscountScope: 'flat_price',
+      shareLabel: pavilionEvent.shareLabel,
+      sharePreviewVideoUrl: pavilionEvent.sharePreviewVideoUrl,
+    }));
+
+    void getDoc(doc(db, 'events', 'active_reward'))
+      .then((snap) => {
+        if (cancelled || !snap.exists()) return;
+        const d = snap.data();
+        const qrList = Array.isArray(d.qrUrls)
+          ? d.qrUrls.filter((u): u is string => typeof u === 'string')
+          : [];
+        setEventDraft((prev) => ({
+          ...prev,
+          shareQrUrlsText: qrList.join('\n'),
+          shareDrvUrl: typeof d.drvUrl === 'string' ? d.drvUrl : '',
+          shareNote: typeof d.note === 'string' ? d.note : '',
+        }));
+      })
+      .catch((error) => {
+        handleFirestoreError(error, OperationType.GET, 'events/active_reward');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, isOwnerUnlocked, showAdminModal, pavilionEvent]);
 
   const savedPaymentReceiptsRef = useRef(savedPaymentReceipts);
   savedPaymentReceiptsRef.current = savedPaymentReceipts;
@@ -1169,6 +1429,9 @@ export default function App() {
       safeRevokeObjectUrl(previewUrlsCleanupRef.current.sample);
       safeRevokeObjectUrl(previewUrlsCleanupRef.current.leftPoll);
       safeRevokeObjectUrl(previewUrlsCleanupRef.current.rightPoll);
+      revokeScannedQrPreviews(
+        stagedQrRowsCleanupRef.current.map((r) => r.scan)
+      );
     };
   }, []);
 
@@ -1781,21 +2044,251 @@ export default function App() {
     [samples, selectedSkillIds]
   );
 
-  const skillShopEstimateText = useMemo(
-    () => calculateSkillShopEstimate(selectedSkillObjects, skillNeedPrivacy),
-    [selectedSkillObjects, skillNeedPrivacy]
+  const skillShopPricing = useMemo(
+    () =>
+      calculateCheckoutPricingBreakdown(
+        selectedSkillObjects,
+        skillNeedPrivacy,
+        pavilionEvent,
+        eventNowMs
+      ),
+    [selectedSkillObjects, skillNeedPrivacy, pavilionEvent, eventNowMs]
   );
 
-  const skillShopExactVnd = useMemo(
-    () =>
-      calculateExactCheckoutAmountVnd(selectedSkillObjects, skillNeedPrivacy),
-    [selectedSkillObjects, skillNeedPrivacy]
-  );
+  const skillShopEstimateText = skillShopPricing.estimateText;
+  const skillShopExactVnd = skillShopPricing.exactTotalVnd;
 
   const skillShopMissingPriceCodes = useMemo(
     () => getUnpricedSamples(selectedSkillObjects).map((s) => s.code),
     [selectedSkillObjects]
   );
+
+  const handleFetchActiveShareReward =
+    useCallback(async (): Promise<PavilionEventReward | null> => {
+      try {
+        const snap = await getDoc(doc(db, 'events', 'active_reward'));
+        if (!snap.exists()) return null;
+        const d = snap.data();
+        return {
+          eventId: typeof d.eventId === 'string' ? d.eventId : pavilionEvent.eventId,
+          qrUrls: Array.isArray(d.qrUrls)
+            ? d.qrUrls.filter((u): u is string => typeof u === 'string')
+            : [],
+          drvUrl: typeof d.drvUrl === 'string' ? d.drvUrl : '',
+          note: typeof d.note === 'string' ? d.note : '',
+        };
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, 'events/active_reward');
+      }
+    }, [pavilionEvent.eventId]);
+
+  const handleQuickToggleEventEnabled = async (nextEnabled: boolean) => {
+    if (!isOwnerUnlocked) return;
+    setTogglingEvent(true);
+    try {
+      const updatedEvt: PavilionEvent = normalizePavilionEvent({
+        ...pavilionEvent,
+        enabled: nextEnabled,
+        discountScope: 'flat_price',
+        introDiscountScope: 'flat_price',
+        pjDiscountScope: 'flat_price',
+      });
+      const payload = buildPavilionEventFirestoreFields(updatedEvt);
+      await setDoc(doc(db, 'events', 'active'), {
+        ...payload,
+        startAt: Timestamp.fromMillis(payload.startAtMs),
+        endAt: Timestamp.fromMillis(payload.endAtMs),
+        updatedAt: serverTimestamp(),
+      });
+      setPavilionEvent(updatedEvt);
+      setEventDraft((prev) => ({
+        ...prev,
+        enabled: nextEnabled,
+        discountScope: 'flat_price',
+        introDiscountScope: 'flat_price',
+        pjDiscountScope: 'flat_price',
+      }));
+      setEventNowMs(Date.now());
+      triggerToast(
+        nextEnabled
+          ? '🎉 Đã bật Mục Sự Kiện trên trang chủ!'
+          : '🌙 Đã tắt & ẩn Mục Sự Kiện!'
+      );
+    } catch (error) {
+      triggerToast('⚠️ Không thể cập nhật trạng thái sự kiện lúc này.');
+      handleFirestoreError(error, OperationType.WRITE, 'events/active');
+    } finally {
+      setTogglingEvent(false);
+    }
+  };
+
+  const handleSavePavilionEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOwnerUnlocked) return;
+    setEventFormError('');
+
+    const startAtMs = parseDatetimeLocalToMs(eventDraft.startLocalInput, false);
+    const endAtMs = parseDatetimeLocalToMs(eventDraft.endLocalInput, true);
+    const existingQrUrls = parseQrUrlsInput(eventDraft.shareQrUrlsText);
+    const hasAnyShareAsset =
+      existingQrUrls.length > 0 ||
+      pendingEventQrFiles.length > 0 ||
+      Boolean(sanitizeExternalUrl(eventDraft.shareDrvUrl, 1500)) ||
+      Boolean(eventDraft.shareNote.trim());
+
+    const minQtyNum = Math.floor(Number(eventDraft.discountMinQty) || 0);
+    const fromKNum = Math.floor(Number(eventDraft.discountFromPriceK) || 0);
+    const toKNum = Math.floor(Number(eventDraft.discountToPriceK) || 0);
+
+    const introMinQtyNum = Math.floor(Number(eventDraft.introDiscountMinQty) || 0);
+    const introFromKNum = Math.floor(Number(eventDraft.introDiscountFromPriceK) || 0);
+    const introToKNum = Math.floor(Number(eventDraft.introDiscountToPriceK) || 0);
+
+    const pjMinQtyNum = Math.floor(Number(eventDraft.pjDiscountMinQty) || 0);
+    const pjFromKNum = Math.floor(Number(eventDraft.pjDiscountFromPriceK) || 0);
+    const pjToKNum = Math.floor(Number(eventDraft.pjDiscountToPriceK) || 0);
+
+    const validationErr = validateAdminEventDraft({
+      title: eventDraft.title,
+      startAtMs,
+      endAtMs,
+      mode: eventDraft.mode,
+      skillDiscountEnabled: eventDraft.skillDiscountEnabled,
+      discountMinQty: minQtyNum,
+      discountToPriceK: toKNum,
+      discountScope: 'flat_price',
+      introDiscountEnabled: eventDraft.introDiscountEnabled,
+      introDiscountMinQty: introMinQtyNum,
+      introDiscountToPriceK: introToKNum,
+      introDiscountScope: 'flat_price',
+      pjDiscountEnabled: eventDraft.pjDiscountEnabled,
+      pjDiscountMinQty: pjMinQtyNum,
+      pjDiscountToPriceK: pjToKNum,
+      pjDiscountScope: 'flat_price',
+      hasAnyShareAsset,
+    });
+    if (validationErr) {
+      setEventFormError(validationErr);
+      triggerToast(validationErr);
+      return;
+    }
+
+    if (pendingEventQrFiles.length > 0 && !cloudinaryConfigured) {
+      const msg =
+        '⚠️ Vui lòng cài Cloudinary (tab Tuỳ Chỉnh) để tải ảnh QR từ máy, hoặc dán trực tiếp link ảnh QR!';
+      setEventFormError(msg);
+      triggerToast(msg);
+      return;
+    }
+
+    setSavingEvent(true);
+    let failedPath = 'events/active_reward';
+    try {
+      const uploadedQrUrls: string[] = [];
+      if (pendingEventQrFiles.length > 0 && cloudinaryConfigured) {
+        const cloudCfg = sanitizeCloudinaryConfig(
+          settings.cloudinaryCloudName,
+          settings.cloudinaryUploadPreset
+        );
+        for (const file of pendingEventQrFiles.slice(0, 10)) {
+          const up = await uploadBlobToCloudinary(file, {
+            cloudName: cloudCfg.cloudName,
+            uploadPreset: cloudCfg.uploadPreset,
+            resourceType: 'image',
+            folder: 'van_diep_cac/event_qrs',
+            fileName: `event_qr_${Date.now()}.${inferUploadFileExtension(
+              file,
+              'image'
+            )}`,
+          });
+          if (up.secureUrl) {
+            uploadedQrUrls.push(up.secureUrl);
+          }
+        }
+      }
+
+      const finalQrUrls = [...uploadedQrUrls, ...existingQrUrls].slice(0, 10);
+      const nextEventId = sanitizeFirestoreId(
+        pavilionEvent.eventId || `evt_${Date.now()}`,
+        'evt'
+      );
+
+      const rewardPayload = buildPavilionEventRewardFirestoreFields({
+        eventId: nextEventId,
+        qrUrls: finalQrUrls,
+        drvUrl: eventDraft.shareDrvUrl,
+        note: eventDraft.shareNote,
+      });
+
+      await setDoc(doc(db, 'events', 'active_reward'), {
+        ...rewardPayload,
+        updatedAt: serverTimestamp(),
+      });
+
+      const hasReward =
+        rewardPayload.qrUrls.length > 0 ||
+        Boolean(rewardPayload.drvUrl) ||
+        Boolean(rewardPayload.note);
+
+      const resolvedSkillToK = toKNum || 5;
+      const resolvedIntroToK = introToKNum || 15;
+      const resolvedPjToK = pjToKNum || 35;
+
+      const nextEventObj: PavilionEvent = normalizePavilionEvent({
+        eventId: nextEventId,
+        enabled: eventDraft.enabled,
+        title: eventDraft.title,
+        description: eventDraft.description,
+        startAtMs,
+        endAtMs,
+        mode: eventDraft.mode,
+        hideWhenEnded: eventDraft.hideWhenEnded,
+        skillDiscountEnabled: eventDraft.skillDiscountEnabled,
+        discountMinQty: minQtyNum || 3,
+        discountFromPriceK: Math.max(resolvedSkillToK + 1, fromKNum || 7),
+        discountToPriceK: resolvedSkillToK,
+        discountScope: 'flat_price',
+        introDiscountEnabled: eventDraft.introDiscountEnabled,
+        introDiscountMinQty: introMinQtyNum || 1,
+        introDiscountFromPriceK: Math.max(resolvedIntroToK + 1, introFromKNum || 20),
+        introDiscountToPriceK: resolvedIntroToK,
+        introDiscountScope: 'flat_price',
+        pjDiscountEnabled: eventDraft.pjDiscountEnabled,
+        pjDiscountMinQty: pjMinQtyNum || 1,
+        pjDiscountFromPriceK: Math.max(resolvedPjToK + 1, pjFromKNum || 45),
+        pjDiscountToPriceK: resolvedPjToK,
+        pjDiscountScope: 'flat_price',
+        shareLabel: eventDraft.shareLabel,
+        sharePreviewVideoUrl: eventDraft.sharePreviewVideoUrl,
+        hasShareReward: hasReward,
+      });
+
+      const eventPayload = buildPavilionEventFirestoreFields(nextEventObj);
+      failedPath = 'events/active';
+      await setDoc(doc(db, 'events', 'active'), {
+        ...eventPayload,
+        startAt: Timestamp.fromMillis(eventPayload.startAtMs),
+        endAt: Timestamp.fromMillis(eventPayload.endAtMs),
+        updatedAt: serverTimestamp(),
+      });
+
+      setPavilionEvent(nextEventObj);
+      setPendingEventQrFiles([]);
+      setEventDraft((prev) => ({
+        ...prev,
+        shareQrUrlsText: rewardPayload.qrUrls.join('\n'),
+      }));
+      setEventNowMs(Date.now());
+      triggerToast('🎉 Đã lưu & đồng bộ Sự Kiện lên đám mây!');
+    } catch (error) {
+      const msg = '⚠️ Lưu sự kiện thất bại. Vui lòng kiểm tra kết nối mạng!';
+      setEventFormError(msg);
+      triggerToast(msg);
+      handleFirestoreError(error, OperationType.WRITE, failedPath);
+    } finally {
+      setSavingEvent(false);
+    }
+  };
 
   const startAutoPaymentForTicket = async (ticket: OrderTicket) => {
     if (!isBankPaymentConfigured(settings)) {
@@ -1829,6 +2322,7 @@ export default function App() {
       sampleIds,
     };
 
+    let failedPath = `orders/${orderDocId}`;
     try {
       const orderPayload = buildOrderFirestoreFields(ticketWithPayment, orderDocId);
       await setDoc(doc(db, 'orders', orderDocId), {
@@ -1852,6 +2346,7 @@ export default function App() {
         sampleIds,
         itemLabels: sessionItemLabels,
       });
+      failedPath = `paymentSessions/${sessionId}`;
       await setDoc(doc(db, 'paymentSessions', sessionId), {
         ...sessionPayload,
         createdAt: serverTimestamp(),
@@ -1875,11 +2370,10 @@ export default function App() {
       triggerToast(`💳 Đã tạo mã VietQR ${paymentCode} — quét xong code tự mở!`);
     } catch (error) {
       setMintedTicket(ticket);
-      handleFirestoreError(
-        error,
-        OperationType.CREATE,
-        `paymentSessions/${sessionId}`
+      triggerToast(
+        '⚠️ Không thể tạo mã QR lúc này. Vui lòng kiểm tra kết nối mạng và thử lại!'
       );
+      handleFirestoreError(error, OperationType.CREATE, failedPath);
     } finally {
       setStartingPayment(false);
     }
@@ -1902,6 +2396,21 @@ export default function App() {
 
     setSkillError('');
     setTalismanSent(false);
+    const submitNowMs = Date.now();
+    const submitPricing = calculateCheckoutPricingBreakdown(
+      selectedSkillObjects,
+      skillNeedPrivacy,
+      pavilionEvent,
+      submitNowMs
+    );
+    const baseNote =
+      skillClientNote.trim() || 'Thĩnh các mẫu skill đã tích chọn trên trang.';
+    const eventPromoNote = submitPricing.discountApplied
+      ? `\n[🎉 Ưu đãi Sự Kiện "${pavilionEvent.title}": Đã giảm -${formatVnd(
+          submitPricing.savedVnd
+        )}]`
+      : '';
+
     const newTicket: OrderTicket = {
       ticketId: `#SK-${Math.floor(1000 + Math.random() * 9000)}`,
       date: new Date().toLocaleString('vi-VN'),
@@ -1912,20 +2421,27 @@ export default function App() {
       qty: selectedSkillObjects.length,
       vibe: 'Mỗi loại x1',
       aspect: '9:16',
-      codes: selectedSkillObjects.map((s) => formatOrderSkillLabel(s)),
+      codes: submitPricing.items.map((it) =>
+        formatOrderSkillLabelWithEvent(
+          it.sample,
+          it.effectivePriceK,
+          it.originalPriceK
+        )
+      ),
       needPrivacy: skillNeedPrivacy,
-      idea:
-        skillClientNote.trim() ||
-        'Thĩnh các mẫu skill đã tích chọn trên trang.',
+      idea: `${baseNote}${eventPromoNote}`.slice(0, 1200),
       priceDisplay:
-        skillShopExactVnd >= 1000
-          ? formatVnd(skillShopExactVnd)
-          : skillShopEstimateText,
-      amountVnd: skillShopExactVnd,
+        submitPricing.exactTotalVnd >= 1000
+          ? formatVnd(submitPricing.exactTotalVnd)
+          : submitPricing.estimateText,
+      amountVnd: submitPricing.exactTotalVnd,
       sampleIds: selectedSkillObjects.map((s) => s.id),
     };
 
-    if (isBankPaymentConfigured(settings) && skillShopExactVnd >= 1000) {
+    if (
+      isBankPaymentConfigured(settings) &&
+      submitPricing.exactTotalVnd >= 1000
+    ) {
       void startAutoPaymentForTicket(newTicket);
       return;
     }
@@ -1986,7 +2502,9 @@ export default function App() {
         ? 15000 * orderQty
         : calculateExactCheckoutAmountVnd(
             matchedSamples,
-            effectiveOrderPrivacy
+            effectiveOrderPrivacy,
+            pavilionEvent,
+            Date.now()
           );
 
     const newTicket: OrderTicket = {
@@ -2057,6 +2575,9 @@ export default function App() {
       });
     } catch (error) {
       setSendingTalisman(false);
+      triggerToast(
+        '⚠️ Không thể gửi đơn lúc này. Vui lòng kiểm tra kết nối mạng và thử lại!'
+      );
       handleFirestoreError(error, OperationType.CREATE, `orders/${orderDocId}`);
     }
 
@@ -2531,8 +3052,24 @@ export default function App() {
             ...vaultFields,
             updatedAt: serverTimestamp(),
           });
+          setVaultBySampleId((prev) => ({
+            ...prev,
+            [id]: {
+              sampleId: id,
+              qrUrls: finalVaultQrUrls,
+              drvUrl: finalVaultDrvUrl,
+              deliveryNote: finalVaultNote,
+              updatedAtMs: Date.now(),
+            },
+          }));
         } else if (existing?.hasAutoDelivery) {
           await deleteDoc(vaultRef).catch(() => {});
+          setVaultBySampleId((prev) => {
+            if (!(id in prev)) return prev;
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
         }
       }
 
@@ -2767,7 +3304,551 @@ export default function App() {
       }
     }
     setLocalSamples((prev) => prev.filter((x) => x.id !== sample.id));
+    setVaultBySampleId((prev) => {
+      if (!(sample.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[sample.id];
+      return next;
+    });
     triggerToast(`🗑️ Đã xoá mẫu ${sample.code}`);
+  };
+
+  const uploadAndSaveQrFilesForSample = async (
+    sample: SampleItem,
+    files: File[],
+    cloudName: string,
+    uploadPreset: string
+  ): Promise<{ sampleId: string; qrUrls: string[] }> => {
+    const safeId = sanitizeFirestoreId(sample.id, 'sample');
+    const isPublicQrMode =
+      sample.codeType === 'skill_qr' || sample.codeType === 'idea_qr';
+    const boundedFiles = files.slice(0, 10);
+    const uploadedUrls: string[] = [];
+
+    for (let i = 0; i < boundedFiles.length; i++) {
+      const f = boundedFiles[i];
+      const ext = inferUploadFileExtension(f, 'image', f.name);
+      const up = await uploadBlobToCloudinary(f, {
+        cloudName,
+        uploadPreset,
+        resourceType: 'image',
+        fileName: `${safeId}_${isPublicQrMode ? 'qr' : 'vault_qr'}_${i + 1}.${ext}`,
+        folder: isPublicQrMode ? 'van_diep_cac/qr' : 'van_diep_cac/vault_qr',
+      });
+      uploadedUrls.push(up.secureUrl);
+    }
+
+    if (isPublicQrMode) {
+      const docRef = doc(db, 'samples', safeId);
+      if (sample.isCloudSynced) {
+        await updateDoc(docRef, {
+          qrUrls: uploadedUrls,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const updatedPublic: SampleItem = {
+          ...sample,
+          id: safeId,
+          qrUrls: uploadedUrls,
+          qrKeys: [],
+          isDemo: false,
+          isCloudSynced: true,
+        };
+        await setDoc(docRef, {
+          ...buildSampleFirestoreFields(updatedPublic),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (Array.isArray(sample.qrKeys)) {
+        for (const k of sample.qrKeys) {
+          await deleteMediaBlob(k);
+        }
+      }
+
+      setCloudSamples((prev) =>
+        prev.map((x) =>
+          x.id === safeId ? { ...x, qrUrls: uploadedUrls, qrKeys: [] } : x
+        )
+      );
+      setLocalSamples((prev) =>
+        prev.map((x) =>
+          x.id === safeId ? { ...x, qrUrls: uploadedUrls, qrKeys: [] } : x
+        )
+      );
+
+      // If this Gieo Quẻ sample also had a secret vault entry, update its QR URLs too
+      const existingVault = vaultBySampleId[safeId];
+      if (sample.hasAutoDelivery || existingVault) {
+        const vaultFields = buildSampleVaultFirestoreFields({
+          sampleId: safeId,
+          qrUrls: uploadedUrls,
+          drvUrl: existingVault?.drvUrl || '',
+          deliveryNote: existingVault?.deliveryNote || '',
+        });
+        await setDoc(doc(db, 'sampleVault', safeId), {
+          ...vaultFields,
+          updatedAt: serverTimestamp(),
+        });
+        setVaultBySampleId((prev) => ({
+          ...prev,
+          [safeId]: {
+            sampleId: safeId,
+            qrUrls: uploadedUrls,
+            drvUrl: existingVault?.drvUrl || '',
+            deliveryNote: existingVault?.deliveryNote || '',
+            updatedAtMs: Date.now(),
+          },
+        }));
+      }
+
+      return { sampleId: safeId, qrUrls: uploadedUrls };
+    }
+
+    // Paid / Showcase / VIP sample -> store in secret /sampleVault/{safeId}
+    let existingVault = vaultBySampleId[safeId];
+    if (!existingVault) {
+      const snap = await getDoc(doc(db, 'sampleVault', safeId)).catch(
+        () => null
+      );
+      if (snap?.exists()) {
+        const vd = snap.data();
+        existingVault = {
+          sampleId: safeId,
+          qrUrls: Array.isArray(vd.qrUrls)
+            ? vd.qrUrls.filter((u): u is string => typeof u === 'string')
+            : [],
+          drvUrl: typeof vd.drvUrl === 'string' ? vd.drvUrl : '',
+          deliveryNote:
+            typeof vd.deliveryNote === 'string' ? vd.deliveryNote : '',
+        };
+      }
+    }
+
+    const drvUrl = existingVault?.drvUrl || '';
+    const deliveryNote = existingVault?.deliveryNote || '';
+    const vaultFields = buildSampleVaultFirestoreFields({
+      sampleId: safeId,
+      qrUrls: uploadedUrls,
+      drvUrl,
+      deliveryNote,
+    });
+    await setDoc(doc(db, 'sampleVault', safeId), {
+      ...vaultFields,
+      updatedAt: serverTimestamp(),
+    });
+
+    setVaultBySampleId((prev) => ({
+      ...prev,
+      [safeId]: {
+        sampleId: safeId,
+        qrUrls: uploadedUrls,
+        drvUrl,
+        deliveryNote,
+        updatedAtMs: Date.now(),
+      },
+    }));
+
+    if (!sample.hasAutoDelivery && sample.isCloudSynced) {
+      await updateDoc(doc(db, 'samples', safeId), {
+        hasAutoDelivery: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    setCloudSamples((prev) =>
+      prev.map((x) =>
+        x.id === safeId ? { ...x, hasAutoDelivery: true } : x
+      )
+    );
+    setLocalSamples((prev) =>
+      prev.map((x) =>
+        x.id === safeId ? { ...x, hasAutoDelivery: true } : x
+      )
+    );
+
+    return { sampleId: safeId, qrUrls: uploadedUrls };
+  };
+
+  // Refresh cached deliveredItems[].qrUrls on previously paid VietQR sessions so past buyers' "🎁 Code đã mua" work immediately
+  const refreshPaidSessionsForUpdatedQrs = async (
+    updatedQrBySampleId: Map<string, string[]>
+  ): Promise<number> => {
+    if (!isOwnerUnlocked || updatedQrBySampleId.size === 0) return 0;
+    let refreshedCount = 0;
+    try {
+      const paidSnap = await getDocs(
+        query(
+          collection(db, 'paymentSessions'),
+          where('status', '==', 'paid'),
+          limit(100)
+        )
+      );
+      for (const sessionDoc of paidSnap.docs) {
+        const d = sessionDoc.data();
+        const rawDelivered = Array.isArray(d.deliveredItems)
+          ? d.deliveredItems
+          : [];
+        let changed = false;
+        const nextDelivered: DeliveredCodeItem[] = rawDelivered.map((raw) => {
+          const obj = (
+            raw && typeof raw === 'object' ? raw : {}
+          ) as Record<string, unknown>;
+          const sid = String(obj.sampleId || '');
+          const replacementQrs = updatedQrBySampleId.get(sid);
+          if (replacementQrs) {
+            changed = true;
+          }
+          return {
+            sampleId: sid,
+            code: String(obj.code || '#S01'),
+            title: String(obj.title || 'Mẫu Code'),
+            qrUrls: replacementQrs
+              ? replacementQrs
+              : Array.isArray(obj.qrUrls)
+              ? obj.qrUrls.filter((u): u is string => typeof u === 'string')
+              : [],
+            drvUrl: typeof obj.drvUrl === 'string' ? obj.drvUrl : '',
+            deliveryNote:
+              typeof obj.deliveryNote === 'string' ? obj.deliveryNote : '',
+          };
+        });
+
+        if (changed) {
+          try {
+            await updateDoc(doc(db, 'paymentSessions', sessionDoc.id), {
+              deliveredItems: sanitizeDeliveredItems(nextDelivered),
+              updatedAt: serverTimestamp(),
+            });
+            refreshedCount += 1;
+          } catch {
+            // Keep going if an older session doc fails validation
+          }
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+    return refreshedCount;
+  };
+
+  const handleQuickReplaceSampleQr = async (
+    sample: SampleItem,
+    rawFiles: File[]
+  ) => {
+    if (!isOwnerUnlocked) {
+      triggerToast('⚠️ Vui lòng đăng nhập Google Chủ Các trước!');
+      return;
+    }
+    if (!cloudinaryConfigured) {
+      setStudioTab('settings');
+      triggerToast(
+        '⚠️ Hãy điền & Lưu Cloud Name + Upload Preset trong tab Tuỳ Chỉnh trước!'
+      );
+      return;
+    }
+    const files = rawFiles.filter(
+      (f) => f && f.size > 0 && (!f.type || f.type.startsWith('image/'))
+    );
+    if (files.length === 0) {
+      triggerToast('⚠️ Chưa chọn được tệp ảnh QR hợp lệ!');
+      return;
+    }
+
+    const cloudName = (settings.cloudinaryCloudName || '').trim();
+    const uploadPreset = (settings.cloudinaryUploadPreset || '').trim();
+    setReplacingQrId(sample.id);
+    try {
+      const saved = await uploadAndSaveQrFilesForSample(
+        sample,
+        files,
+        cloudName,
+        uploadPreset
+      );
+      const refreshedOrders = await refreshPaidSessionsForUpdatedQrs(
+        new Map([[saved.sampleId, saved.qrUrls]])
+      );
+      triggerToast(
+        refreshedOrders > 0
+          ? `✅ Đã thay ${saved.qrUrls.length} ảnh QR cho ${sample.code} & khôi phục luôn ${refreshedOrders} đơn đã mua!`
+          : `✅ Đã thay ${saved.qrUrls.length} ảnh QR cho ${sample.code} lên Cloud mới "${cloudName}"!`
+      );
+    } catch (err) {
+      triggerToast(
+        `⚠️ ${
+          err instanceof Error
+            ? err.message
+            : 'Không thể tải ảnh QR lên Cloud mới!'
+        }`
+      );
+    } finally {
+      setReplacingQrId(null);
+    }
+  };
+
+  const handleClearStagedQrs = useCallback(() => {
+    setStagedQrRows((prev) => {
+      revokeScannedQrPreviews(prev.map((r) => r.scan));
+      return [];
+    });
+    setSkippedNonQrCount(0);
+    setSkippedDuplicateQrCount(0);
+  }, []);
+
+  const handleCancelQrBatch = () => {
+    qrBatchAbortRef.current = true;
+    triggerToast('⏸ Đang dừng xử lý sau ảnh hiện tại...');
+  };
+
+  const handlePickBatchQrFiles = async (rawFiles: File[]) => {
+    if (!isOwnerUnlocked) {
+      triggerToast('⚠️ Vui lòng đăng nhập Google Chủ Các trước!');
+      return;
+    }
+    if (!cloudinaryConfigured) {
+      setStudioTab('settings');
+      triggerToast(
+        '⚠️ Hãy điền & Lưu Cloud Name + Upload Preset mới trong tab Tuỳ Chỉnh trước!'
+      );
+      return;
+    }
+
+    const files = rawFiles.filter(
+      (f) => f && f.size > 0 && (!f.type || f.type.startsWith('image/'))
+    );
+    if (files.length === 0) {
+      triggerToast('⚠️ Chưa chọn được ảnh nào từ Album!');
+      return;
+    }
+
+    handleClearStagedQrs();
+    qrBatchAbortRef.current = false;
+    setScanningQrBatch(true);
+
+    try {
+      const scanned = await scanAlbumQrImageFiles(files, {
+        enableOcrForGenericNames: true,
+        onProgress: (current, total, label) => {
+          setQrBatchProgress({ current, total, label });
+        },
+        shouldAbort: () => qrBatchAbortRef.current,
+      });
+
+      const preferredIds = new Set(samplesNeedingQr.map((s) => s.id));
+      const matched = matchBatchQrCandidatesToSamples(
+        scanned.map((sc) => ({
+          id: sc.id,
+          fileName: sc.file.name,
+          isQrDetected: sc.isQrDetected,
+          qrData: sc.qrData,
+          ocrText: sc.ocrText,
+          lastModifiedMs: sc.lastModifiedMs,
+        })),
+        samples,
+        preferredIds
+      );
+
+      const scanById = new Map(scanned.map((sc) => [sc.id, sc]));
+      for (const dupId of matched.skippedDuplicateIds) {
+        const dupScan = scanById.get(dupId);
+        if (dupScan) revokeScannedQrPreviews([dupScan]);
+      }
+
+      const rows: StagedQrReviewRow[] = matched.staged
+        .map((m) => {
+          const sc = scanById.get(m.candidateId);
+          return sc ? { scan: sc, match: m } : null;
+        })
+        .filter((r): r is StagedQrReviewRow => Boolean(r));
+
+      setStagedQrRows(rows);
+      setSkippedNonQrCount(matched.skippedNonQrIds.length);
+      setSkippedDuplicateQrCount(matched.skippedDuplicateIds.length);
+
+      if (rows.length === 0) {
+        triggerToast(
+          `⚠️ Không phát hiện ảnh nào có Mã QR trong ${files.length} ảnh vừa chọn!`
+        );
+      } else {
+        const autoMatchedCount = rows.filter((r) =>
+          Boolean(r.match.matchedSampleId)
+        ).length;
+        triggerToast(
+          `📷 Lọc được ${rows.length} ảnh QR (tự ghép ${autoMatchedCount}/${rows.length} mẫu${
+            matched.skippedNonQrIds.length > 0
+              ? `, bỏ qua ${matched.skippedNonQrIds.length} ảnh thường`
+              : ''
+          }) — kiểm tra rồi bấm Xác Nhận Tải!`
+        );
+      }
+    } finally {
+      setScanningQrBatch(false);
+      setQrBatchProgress(null);
+    }
+  };
+
+  const handleChangeStagedQrRowSample = (
+    candidateId: string,
+    sampleId: string
+  ) => {
+    setStagedQrRows((prev) =>
+      prev.map((row) =>
+        row.scan.id === candidateId
+          ? {
+              ...row,
+              match: {
+                ...row.match,
+                matchedSampleId: sampleId,
+                reason: sampleId ? 'manual_order' : 'unmatched',
+              },
+            }
+          : row
+      )
+    );
+  };
+
+  const handleRemoveStagedQrRow = (candidateId: string) => {
+    setStagedQrRows((prev) => {
+      const target = prev.find((r) => r.scan.id === candidateId);
+      if (target) {
+        revokeScannedQrPreviews([target.scan]);
+      }
+      return prev.filter((r) => r.scan.id !== candidateId);
+    });
+  };
+
+  const handleAutoFillStagedQrOrder = (
+    direction: 'newest_first' | 'oldest_first'
+  ) => {
+    setStagedQrRows((prev) => {
+      const nextMatches = autoFillUnmatchedQrItemsInOrder(
+        prev.map((r) => r.match),
+        samplesNeedingQr.length > 0 ? samplesNeedingQr : samples,
+        direction
+      );
+      const matchById = new Map(nextMatches.map((m) => [m.candidateId, m]));
+      return prev.map((r) => ({
+        ...r,
+        match: matchById.get(r.scan.id) || r.match,
+      }));
+    });
+  };
+
+  const handleConfirmUploadStagedQrs = async () => {
+    if (!isOwnerUnlocked || !cloudinaryConfigured) return;
+    const assignedRows = stagedQrRows.filter((r) =>
+      Boolean(r.match.matchedSampleId)
+    );
+    if (assignedRows.length === 0) {
+      triggerToast('⚠️ Hãy chọn mẫu cho ít nhất 1 ảnh QR trước khi tải lên!');
+      return;
+    }
+
+    // Group rows assigned to the SAME sampleId so multi-page QR codes (2+ images for 1 sample) save together!
+    const groupedBySampleId = new Map<string, StagedQrReviewRow[]>();
+    for (const row of assignedRows) {
+      const sid = row.match.matchedSampleId;
+      const existingGroup = groupedBySampleId.get(sid);
+      if (existingGroup) {
+        existingGroup.push(row);
+      } else {
+        groupedBySampleId.set(sid, [row]);
+      }
+    }
+
+    const cloudName = (settings.cloudinaryCloudName || '').trim();
+    const uploadPreset = (settings.cloudinaryUploadPreset || '').trim();
+    const groups = Array.from(groupedBySampleId.entries());
+
+    qrBatchAbortRef.current = false;
+    setUploadingQrBatch(true);
+    let uploadedSampleCount = 0;
+    let uploadedImageCount = 0;
+    let failedCount = 0;
+    let lastErr = '';
+    const updatedQrMap = new Map<string, string[]>();
+    const completedScanIds = new Set<string>();
+
+    try {
+      for (let i = 0; i < groups.length; i++) {
+        if (qrBatchAbortRef.current) break;
+        const [sampleId, rowsForSample] = groups[i];
+        const sample = samples.find((s) => s.id === sampleId);
+        if (!sample) continue;
+
+        setQrBatchProgress({
+          current: i + 1,
+          total: groups.length,
+          label: `Đang tải ${rowsForSample.length} ảnh QR cho ${sample.code} • ${sample.title}`,
+        });
+
+        try {
+          const saved = await uploadAndSaveQrFilesForSample(
+            sample,
+            rowsForSample.map((r) => r.scan.file),
+            cloudName,
+            uploadPreset
+          );
+          updatedQrMap.set(saved.sampleId, saved.qrUrls);
+          uploadedSampleCount += 1;
+          uploadedImageCount += saved.qrUrls.length;
+          for (const r of rowsForSample) {
+            completedScanIds.add(r.scan.id);
+          }
+        } catch (err) {
+          failedCount += 1;
+          lastErr = err instanceof Error ? err.message : String(err);
+          if (
+            lastErr.includes('Unsigned') ||
+            lastErr.includes('Cloud Name') ||
+            lastErr.includes('Upload Preset')
+          ) {
+            break;
+          }
+        }
+      }
+
+      if (completedScanIds.size > 0) {
+        setStagedQrRows((prev) => {
+          const doneScans = prev
+            .filter((r) => completedScanIds.has(r.scan.id))
+            .map((r) => r.scan);
+          revokeScannedQrPreviews(doneScans);
+          return prev.filter((r) => !completedScanIds.has(r.scan.id));
+        });
+      }
+
+      let refreshedOrders = 0;
+      if (updatedQrMap.size > 0) {
+        setQrBatchProgress({
+          current: groups.length,
+          total: groups.length,
+          label: 'Đang khôi phục ảnh QR cho các đơn khách đã mua trước đó...',
+        });
+        refreshedOrders = await refreshPaidSessionsForUpdatedQrs(updatedQrMap);
+      }
+
+      if (lastErr && uploadedSampleCount === 0) {
+        triggerToast(`⚠️ ${lastErr}`);
+      } else if (qrBatchAbortRef.current) {
+        triggerToast(
+          `⏸ Đã dừng — đã tải xong ${uploadedImageCount} ảnh QR cho ${uploadedSampleCount} mẫu!`
+        );
+      } else if (failedCount > 0) {
+        triggerToast(
+          `☁️ Đã tải ${uploadedImageCount} ảnh QR cho ${uploadedSampleCount} mẫu (${failedCount} mẫu lỗi, bấm thử lại).`
+        );
+      } else {
+        triggerToast(
+          refreshedOrders > 0
+            ? `🎉 Hoàn tất! Đã tải ${uploadedImageCount} ảnh QR cho ${uploadedSampleCount} mẫu & khôi phục ${refreshedOrders} đơn đã mua!`
+            : `🎉 Hoàn tất! Đã tải & gắn ${uploadedImageCount} ảnh QR cho ${uploadedSampleCount} mẫu lên Cloud "${cloudName}"!`
+        );
+      }
+    } finally {
+      setUploadingQrBatch(false);
+      setQrBatchProgress(null);
+    }
   };
 
   const handlePurgeDemos = async () => {
@@ -4344,6 +5425,26 @@ export default function App() {
                 </div>
               </div>
 
+              {/* MỤC SỰ KIỆN CÓ THỜI HẠN CHỈ ĐỊNH */}
+              <PavilionEventSection
+                event={pavilionEvent}
+                nowMs={eventNowMs}
+                theme={theme}
+                isOwnerUnlocked={isOwnerUnlocked}
+                onOpenSkillShop={() => {
+                  setMintedTicket(null);
+                  setTalismanSent(false);
+                  setSkillError('');
+                  setActiveModal('skillShop');
+                }}
+                onOpenAdminEventTab={() => {
+                  setStudioTab('event');
+                  setShowAdminModal(true);
+                }}
+                onFetchActiveShareReward={handleFetchActiveShareReward}
+                onTriggerToast={triggerToast}
+              />
+
               {/* ĐÀI GIEO QUẺ NHẬN CODE */}
               <section
                 className={`rounded-3xl p-4 border text-center space-y-2.5 ${theme.cardBg}`}
@@ -4900,6 +6001,8 @@ export default function App() {
             startingPayment={startingPayment}
             savedReceiptsCount={savedPaymentReceipts.length}
             onOpenSavedReceipts={handleOpenSavedReceipts}
+            activeEvent={pavilionEvent}
+            eventNowMs={eventNowMs}
             selectedSkillIds={selectedSkillIds}
             selectedSkillObjects={selectedSkillObjects}
             onToggleUniqueSkill={handleToggleUniqueSkill}
@@ -4997,11 +6100,14 @@ export default function App() {
             onResetUploadForm={resetUploadForm}
             onPublishOrUpdateSample={handlePublishOrUpdateSample}
             samples={samples}
+            vaultBySampleId={vaultBySampleId}
             onPurgeDemos={handlePurgeDemos}
             onStartEditSample={handleStartEditSample}
             onQuickUpdateSamplePrice={handleQuickUpdateSamplePrice}
             onQuickReplaceSampleVideo={handleQuickReplaceSampleVideo}
             replacingVideoId={replacingVideoId}
+            onQuickReplaceSampleQr={handleQuickReplaceSampleQr}
+            replacingQrId={replacingQrId}
             onDeleteSample={handleDeleteSample}
             pollTitleDraft={pollTitleDraft}
             setPollTitleDraft={setPollTitleDraft}
@@ -5069,6 +6175,39 @@ export default function App() {
             }}
             onCancelBulkCloudSync={handleCancelBulkCloudSync}
             savingPoll={savingPoll}
+            samplesNeedingQr={samplesNeedingQr}
+            scanningQrBatch={scanningQrBatch}
+            uploadingQrBatch={uploadingQrBatch}
+            qrBatchProgress={qrBatchProgress}
+            stagedQrRows={stagedQrRows}
+            skippedNonQrCount={skippedNonQrCount}
+            skippedDuplicateQrCount={skippedDuplicateQrCount}
+            onPickBatchQrFiles={(files) => {
+              void handlePickBatchQrFiles(files);
+            }}
+            onChangeStagedQrRowSample={handleChangeStagedQrRowSample}
+            onRemoveStagedQrRow={handleRemoveStagedQrRow}
+            onAutoFillStagedQrOrder={handleAutoFillStagedQrOrder}
+            onConfirmUploadStagedQrs={() => {
+              void handleConfirmUploadStagedQrs();
+            }}
+            onClearStagedQrs={handleClearStagedQrs}
+            onCancelQrBatch={handleCancelQrBatch}
+            activeEvent={pavilionEvent}
+            eventNowMs={eventNowMs}
+            eventDraft={eventDraft}
+            setEventDraft={setEventDraft}
+            pendingEventQrCount={pendingEventQrFiles.length}
+            onPickEventQrFiles={setPendingEventQrFiles}
+            savingEvent={savingEvent}
+            togglingEvent={togglingEvent}
+            eventFormError={eventFormError}
+            onQuickToggleEventEnabled={(next) => {
+              void handleQuickToggleEventEnabled(next);
+            }}
+            onSaveEvent={(e) => {
+              void handleSavePavilionEvent(e);
+            }}
             settingsDraft={settingsDraft}
             setSettingsDraft={setSettingsDraft}
             onSaveSystemSettings={handleSaveSystemSettings}

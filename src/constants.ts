@@ -1,6 +1,7 @@
 import type {
   GuestNote,
   OrderServiceOption,
+  PavilionEvent,
   PavilionSettings,
   SampleItem,
   SkillPoll,
@@ -119,6 +120,35 @@ export const DEFAULT_POLL: SkillPoll = {
   leftHasCustomVideo: false,
   rightHasCustomVideo: false,
   enabled: true,
+};
+
+export const DEFAULT_EVENT: PavilionEvent = {
+  eventId: 'evt_default_v1',
+  enabled: false,
+  title: 'Sự Kiện Lưu Quang Đặc Biệt',
+  description: 'Ưu đãi giới hạn dành cho đạo hữu ghé Vân Điệp Các trong khung giờ sự kiện.',
+  startAtMs: 1798675200000,
+  endAtMs: 1798934399999,
+  mode: 'bulk_discount',
+  hideWhenEnded: true,
+  skillDiscountEnabled: true,
+  discountMinQty: 3,
+  discountFromPriceK: 7,
+  discountToPriceK: 5,
+  discountScope: 'flat_price',
+  introDiscountEnabled: false,
+  introDiscountMinQty: 1,
+  introDiscountFromPriceK: 20,
+  introDiscountToPriceK: 15,
+  introDiscountScope: 'flat_price',
+  pjDiscountEnabled: false,
+  pjDiscountMinQty: 1,
+  pjDiscountFromPriceK: 45,
+  pjDiscountToPriceK: 35,
+  pjDiscountScope: 'flat_price',
+  shareLabel: 'Code Quà Tặng Sự Kiện',
+  sharePreviewVideoUrl: '',
+  hasShareReward: false,
 };
 
 export const INITIAL_DEMO_SAMPLES: SampleItem[] = [

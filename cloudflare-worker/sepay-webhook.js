@@ -403,28 +403,125 @@ export default {
         });
       }
 
-      // Re-compute authoritative expected total strictly from each sample's entered price in Firestore /samples (anti-tampering!)
+      // Re-compute authoritative expected total strictly from each sample's entered price in Firestore /samples
+      // while honoring active time-windowed bulk discount events from /events/active (anti-tampering!)
       const sampleIds = Array.isArray(session.sampleIds)
         ? session.sampleIds.filter((id) => typeof id === 'string' && id.length > 0).slice(0, 30)
         : [];
 
+      const [eventDoc, ...rawSampleDocs] = await Promise.all([
+        getFirestoreDoc(env, token, 'events/active').catch(() => null),
+        ...sampleIds.map((sampleId) =>
+          getFirestoreDoc(env, token, `samples/${encodeURIComponent(sampleId)}`)
+        ),
+      ]);
+
       const loadedSamples = [];
-      let authoritativeVnd = 0;
-      for (const sampleId of sampleIds) {
-        const sampleDoc = await getFirestoreDoc(env, token, `samples/${encodeURIComponent(sampleId)}`);
+      for (let i = 0; i < sampleIds.length; i++) {
+        const sampleDoc = rawSampleDocs[i];
         if (sampleDoc) {
-          loadedSamples.push(sampleDoc);
           const priceK = Math.floor(Number(sampleDoc.price) || 0);
           if (priceK <= 0) {
             return jsonResponse({
               ok: false,
               reason: 'unpriced_sample',
               paymentCode,
-              sampleId,
+              sampleId: sampleIds[i],
             });
           }
-          authoritativeVnd += priceK * 1000;
+          loadedSamples.push(sampleDoc);
         }
+      }
+
+      const parsedCreatedMs = session.createdAt ? Date.parse(String(session.createdAt)) : NaN;
+      const evalTimeMs = Number.isFinite(parsedCreatedMs) && parsedCreatedMs > 0
+        ? parsedCreatedMs
+        : Date.now();
+
+      const eventWindowOpen = Boolean(
+        eventDoc &&
+          eventDoc.enabled === true &&
+          (eventDoc.mode === 'bulk_discount' || eventDoc.mode === 'both') &&
+          Number(eventDoc.startAtMs) > 0 &&
+          evalTimeMs >= Number(eventDoc.startAtMs) &&
+          evalTimeMs <= Number(eventDoc.endAtMs)
+      );
+
+      const classifyBucket = (cat) => {
+        const c = String(cat || '').trim().toLowerCase();
+        if (c === 'pj' || c === 'project') return 'pj';
+        if (c === 'intro') return 'intro';
+        return 'skill';
+      };
+
+      let introCount = 0;
+      let pjCount = 0;
+      for (const sDoc of loadedSamples) {
+        const b = classifyBucket(sDoc.category);
+        if (b === 'intro') introCount += 1;
+        else if (b === 'pj') pjCount += 1;
+      }
+
+      const applyTierPrice = (origK, enabled, qualifyingQty, rawMinQty, rawFromK, rawToK, rawScope) => {
+        if (!enabled || origK <= 0) return origK;
+        const minQty = Math.max(1, Math.floor(Number(rawMinQty) || 1));
+        if (qualifyingQty < minQty) return origK;
+        const toK = Math.floor(Number(rawToK) || 0);
+        if (toK < 1) return origK;
+        if (rawScope === 'flat_price') {
+          return origK > toK ? toK : origK;
+        }
+        const fromK = Math.floor(Number(rawFromK) || 0);
+        if (fromK < 1) return origK;
+        if (rawScope === 'amount_off') {
+          return origK >= fromK && origK > toK ? origK - toK : origK;
+        }
+        if (toK >= fromK) return origK;
+        if (rawScope === 'min_price') {
+          return origK >= fromK ? Math.min(origK, toK) : origK;
+        }
+        return origK === fromK ? toK : origK;
+      };
+
+      let authoritativeVnd = 0;
+      for (const sampleDoc of loadedSamples) {
+        const origK = Math.floor(Number(sampleDoc.price) || 0);
+        let effectiveK = origK;
+        if (eventWindowOpen && eventDoc) {
+          const bucket = classifyBucket(sampleDoc.category);
+          if (bucket === 'pj') {
+            effectiveK = applyTierPrice(
+              origK,
+              eventDoc.pjDiscountEnabled === true,
+              pjCount,
+              eventDoc.pjDiscountMinQty,
+              eventDoc.pjDiscountFromPriceK,
+              eventDoc.pjDiscountToPriceK,
+              eventDoc.pjDiscountScope || 'flat_price'
+            );
+          } else if (bucket === 'intro') {
+            effectiveK = applyTierPrice(
+              origK,
+              eventDoc.introDiscountEnabled === true,
+              introCount,
+              eventDoc.introDiscountMinQty,
+              eventDoc.introDiscountFromPriceK,
+              eventDoc.introDiscountToPriceK,
+              eventDoc.introDiscountScope || 'flat_price'
+            );
+          } else {
+            effectiveK = applyTierPrice(
+              origK,
+              eventDoc.skillDiscountEnabled !== false,
+              loadedSamples.length,
+              eventDoc.discountMinQty,
+              eventDoc.discountFromPriceK,
+              eventDoc.discountToPriceK,
+              eventDoc.discountScope || 'flat_price'
+            );
+          }
+        }
+        authoritativeVnd += effectiveK * 1000;
       }
       if (loadedSamples.length > 0) {
         authoritativeVnd += PRIVACY_FEE_VND;

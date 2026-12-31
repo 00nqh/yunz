@@ -1,4 +1,5 @@
-import type { PavilionSettings, SampleItem } from '../types';
+import type { PavilionEvent, PavilionSettings, SampleItem } from '../types';
+import { calculateCheckoutPricingBreakdown } from './pavilionEvent';
 
 export interface VietnamBankOption {
   /** VietQR short code / BIN supported by img.vietqr.io and SePay */
@@ -142,23 +143,23 @@ export function getUnpricedSamples<T extends Pick<SampleItem, 'price'>>(
  * because skills do NOT share a flat default price.
  */
 export function calculateExactCheckoutAmountVnd(
-  selectedSamples: ReadonlyArray<Pick<SampleItem, 'price'>>,
-  includePrivacyFee = false
+  selectedSamples: ReadonlyArray<
+    Pick<SampleItem, 'price'> & { category?: string }
+  >,
+  includePrivacyFee = false,
+  activeEvent?: PavilionEvent | null,
+  nowMs: number = Date.now()
 ): number {
   if (!Array.isArray(selectedSamples) || selectedSamples.length === 0) {
     return 0;
   }
-  let totalK = 0;
-  for (const s of selectedSamples) {
-    const p = Math.floor(Number(s.price) || 0);
-    if (p <= 0) {
-      return 0;
-    }
-    totalK += p;
-  }
-  const privacyVnd = includePrivacyFee ? PRIVACY_FEE_VND : 0;
-  const vnd = totalK * 1000 + privacyVnd;
-  return Math.min(MAX_PAYMENT_VND, Math.max(0, vnd));
+  const breakdown = calculateCheckoutPricingBreakdown(
+    selectedSamples,
+    includePrivacyFee,
+    activeEvent,
+    nowMs
+  );
+  return breakdown.exactTotalVnd;
 }
 
 export interface VietQrParams {
@@ -271,9 +272,12 @@ export interface SepayWebhookEvaluationInput {
   sessionStatus: 'pending' | 'paid' | 'expired' | 'rejected_zalopay';
   sessionAmountVnd: number;
   authoritativeSamplePricesK: number[];
+  authoritativeSamples?: ReadonlyArray<{ price: number; category?: string }>;
   includePrivacyFee?: boolean;
   isZaloPay?: boolean;
   transferFields?: TransferOriginFields;
+  activeEvent?: PavilionEvent | null;
+  evaluationTimeMs?: number;
 }
 
 export interface SepayWebhookEvaluationResult {
@@ -292,7 +296,8 @@ export interface SepayWebhookEvaluationResult {
  * Pure deterministic verification logic mirrored in `cloudflare-worker/sepay-webhook.js`.
  * Blocks prohibited ZaloPay transfers (`zalopay_prohibited`), and protects against client-side
  * price tampering by re-computing the authoritative VND total strictly from each sample's
- * explicit price in `/samples` (no flat default price fallback) and requiring
+ * explicit price & category in `/samples` (applying `/events/active` Skill/Intro/Pj discount
+ * ONLY when active at `evaluationTimeMs` / `session.createdAt`) and requiring
  * `transferAmount >= max(sessionAmountVnd, authoritativeTotalVnd)`.
  */
 export function evaluateSepayWebhookMatch(
@@ -324,10 +329,15 @@ export function evaluateSepayWebhookMatch(
     };
   }
 
+  const resolvedSamples: ReadonlyArray<{ price: number; category?: string }> =
+    Array.isArray(input.authoritativeSamples) && input.authoritativeSamples.length > 0
+      ? input.authoritativeSamples
+      : input.authoritativeSamplePricesK.map((price) => ({ price }));
+
   let authoritativeTotalVnd = input.sessionAmountVnd;
-  if (input.authoritativeSamplePricesK.length > 0) {
-    const hasUnpriced = input.authoritativeSamplePricesK.some(
-      (p) => Math.floor(Number(p) || 0) <= 0
+  if (resolvedSamples.length > 0) {
+    const hasUnpriced = resolvedSamples.some(
+      (s) => Math.floor(Number(s.price) || 0) <= 0
     );
     if (hasUnpriced) {
       return {
@@ -337,8 +347,10 @@ export function evaluateSepayWebhookMatch(
       };
     }
     authoritativeTotalVnd = calculateExactCheckoutAmountVnd(
-      input.authoritativeSamplePricesK.map((price) => ({ price })),
-      input.includePrivacyFee ?? true
+      resolvedSamples,
+      input.includePrivacyFee ?? true,
+      input.activeEvent,
+      input.evaluationTimeMs ?? Date.now()
     );
   }
 

@@ -74,6 +74,10 @@ service cloud.firestore {
       return code is string && code.size() >= 8 && code.size() <= 20 && code.matches('^VDC[A-Z0-9]{5,12}$');
     }
 
+    function isValidEventDiscountScope(scope) {
+      return scope in ['flat_price', 'exact_price', 'min_price', 'amount_off'];
+    }
+
     // ==================== VALIDATION BLUEPRINTS ====================
     function isValidPavilionSettings(data) {
       return data.keys().hasAll([
@@ -273,7 +277,7 @@ service cloud.firestore {
         && data.client is string && data.client.size() >= 1 && data.client.size() <= 120
         && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 500
         && (!('payerTransferInfo' in data) || (data.payerTransferInfo is string && data.payerTransferInfo.size() <= 200))
-        && data.serviceName is string && data.serviceName.size() <= 1 && data.serviceName.size() <= 100
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 100
         && data.qty is int && data.qty >= 1 && data.qty <= 50
         && data.vibe is string && data.vibe.size() >= 1 && data.vibe.size() <= 80
         && data.aspect is string && data.aspect.size() >= 1 && data.aspect.size() <= 30
@@ -314,6 +318,109 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPavilionEvent(data) {
+      return data.keys().hasAll([
+          'eventId', 'enabled', 'title', 'description', 'startAt', 'endAt',
+          'startAtMs', 'endAtMs', 'mode', 'hideWhenEnded', 'discountMinQty',
+          'discountFromPriceK', 'discountToPriceK', 'discountScope',
+          'shareLabel', 'sharePreviewVideoUrl', 'hasShareReward', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'eventId', 'enabled', 'title', 'description', 'startAt', 'endAt',
+          'startAtMs', 'endAtMs', 'mode', 'hideWhenEnded',
+          'skillDiscountEnabled', 'discountMinQty', 'discountFromPriceK',
+          'discountToPriceK', 'discountScope',
+          'introDiscountEnabled', 'introDiscountMinQty',
+          'introDiscountFromPriceK', 'introDiscountToPriceK',
+          'introDiscountScope',
+          'pjDiscountEnabled', 'pjDiscountMinQty', 'pjDiscountFromPriceK',
+          'pjDiscountToPriceK', 'pjDiscountScope',
+          'shareLabel', 'sharePreviewVideoUrl', 'hasShareReward', 'updatedAt'
+        ])
+        && isValidId(data.eventId)
+        && data.enabled is bool
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() <= 600
+        && data.startAt is timestamp
+        && data.endAt is timestamp
+        && data.endAt >= data.startAt
+        && data.startAtMs is int && data.startAtMs > 0
+        && data.endAtMs is int && data.endAtMs >= data.startAtMs
+        && data.mode in ['share_code', 'bulk_discount', 'both']
+        && data.hideWhenEnded is bool
+        && (!('skillDiscountEnabled' in data) || data.skillDiscountEnabled is bool)
+        && data.discountMinQty is int && data.discountMinQty >= 1 && data.discountMinQty <= 30
+        && data.discountFromPriceK is int && data.discountFromPriceK >= 1 && data.discountFromPriceK <= 100000
+        && data.discountToPriceK is int && data.discountToPriceK >= 1 && data.discountToPriceK <= 100000
+        && isValidEventDiscountScope(data.discountScope)
+        && (!('introDiscountEnabled' in data) || data.introDiscountEnabled is bool)
+        && (!('introDiscountMinQty' in data) || (data.introDiscountMinQty is int && data.introDiscountMinQty >= 1 && data.introDiscountMinQty <= 30))
+        && (!('introDiscountFromPriceK' in data) || (data.introDiscountFromPriceK is int && data.introDiscountFromPriceK >= 1 && data.introDiscountFromPriceK <= 100000))
+        && (!('introDiscountToPriceK' in data) || (data.introDiscountToPriceK is int && data.introDiscountToPriceK >= 1 && data.introDiscountToPriceK <= 100000))
+        && (!('introDiscountScope' in data) || isValidEventDiscountScope(data.introDiscountScope))
+        && (!('pjDiscountEnabled' in data) || data.pjDiscountEnabled is bool)
+        && (!('pjDiscountMinQty' in data) || (data.pjDiscountMinQty is int && data.pjDiscountMinQty >= 1 && data.pjDiscountMinQty <= 30))
+        && (!('pjDiscountFromPriceK' in data) || (data.pjDiscountFromPriceK is int && data.pjDiscountFromPriceK >= 1 && data.pjDiscountFromPriceK <= 100000))
+        && (!('pjDiscountToPriceK' in data) || (data.pjDiscountToPriceK is int && data.pjDiscountToPriceK >= 1 && data.pjDiscountToPriceK <= 100000))
+        && (!('pjDiscountScope' in data) || isValidEventDiscountScope(data.pjDiscountScope))
+        && (
+          data.mode == 'share_code' || (
+            (
+              (!('skillDiscountEnabled' in data) || data.skillDiscountEnabled == true) ||
+              ('introDiscountEnabled' in data && data.introDiscountEnabled == true) ||
+              ('pjDiscountEnabled' in data && data.pjDiscountEnabled == true)
+            )
+            && (
+              ('skillDiscountEnabled' in data && data.skillDiscountEnabled == false) ||
+              data.discountScope in ['flat_price', 'amount_off'] ||
+              data.discountToPriceK < data.discountFromPriceK
+            )
+            && (
+              !('introDiscountEnabled' in data) ||
+              data.introDiscountEnabled == false ||
+              (
+                'introDiscountFromPriceK' in data &&
+                'introDiscountToPriceK' in data &&
+                'introDiscountScope' in data &&
+                (data.introDiscountScope in ['flat_price', 'amount_off'] || data.introDiscountToPriceK < data.introDiscountFromPriceK)
+              )
+            )
+            && (
+              !('pjDiscountEnabled' in data) ||
+              data.pjDiscountEnabled == false ||
+              (
+                'pjDiscountFromPriceK' in data &&
+                'pjDiscountToPriceK' in data &&
+                'pjDiscountScope' in data &&
+                (data.pjDiscountScope in ['flat_price', 'amount_off'] || data.pjDiscountToPriceK < data.pjDiscountFromPriceK)
+              )
+            )
+          )
+        )
+        && data.shareLabel is string && data.shareLabel.size() <= 140
+        && isSafeOptionalUrl(data.sharePreviewVideoUrl, 1500)
+        && data.hasShareReward is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPavilionEventReward(data) {
+      return data.keys().hasAll(['eventId', 'qrUrls', 'drvUrl', 'note', 'updatedAt'])
+        && data.keys().hasOnly(['eventId', 'qrUrls', 'drvUrl', 'note', 'updatedAt'])
+        && isValidId(data.eventId)
+        && isValidUrlList(data.qrUrls, 10)
+        && isSafeOptionalUrl(data.drvUrl, 1500)
+        && data.note is string && data.note.size() <= 1000
+        && data.updatedAt is timestamp;
+    }
+
+    function isActiveEventShareWindow() {
+      return exists(/databases/$(database)/documents/events/active)
+        && get(/databases/$(database)/documents/events/active).data.enabled == true
+        && (get(/databases/$(database)/documents/events/active).data.mode in ['share_code', 'both'])
+        && request.time >= get(/databases/$(database)/documents/events/active).data.startAt
+        && request.time <= get(/databases/$(database)/documents/events/active).data.endAt;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // Trusted RBAC admin table (never client-writable)
@@ -342,6 +449,30 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAdmin();
       allow update: if isValidPrivateSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Time-windowed pavilion event announcement & category-isolated discount rules
+    match /events/active {
+      allow get: if resource == null || existing().title is string || isAdmin();
+      allow create: if isValidPavilionEvent(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidPavilionEvent(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Time-locked shared code reward for active event (strictly gated by server request.time in [startAt, endAt])
+    match /events/active_reward {
+      allow get: if isAdmin() || isActiveEventShareWindow();
+      allow create: if isValidPavilionEventReward(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidPavilionEventReward(incoming())
         && incoming().updatedAt == request.time
         && isAdmin();
       allow delete: if isAdmin();
@@ -468,7 +599,7 @@ service cloud.firestore {
       allow create: if isValidId(orderId)
         && isValidOrder(incoming(), orderId)
         && incoming().client.matches('.*@[^\\s]+.*')
-        && incoming().contact.matches('^https?://([a-zA-Z0-9-]+\\.)*tiktok\\.com/[^\\s]+$')
+        && incoming().contact.matches('(?i)^https?://([a-zA-Z0-9-]+\\.)*tiktok\\.com/[^\\s]+$')
         && 'payerTransferInfo' in incoming()
         && incoming().payerTransferInfo is string
         && incoming().payerTransferInfo.size() >= 1

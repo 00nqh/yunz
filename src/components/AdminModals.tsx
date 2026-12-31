@@ -22,13 +22,25 @@ import {
   VIETNAM_BANKS,
 } from '../utils/payment';
 import { isCloudinaryUrlOnDifferentCloud } from '../utils/cloudinaryUpload';
+import { getSampleQrCloudStatus } from '../utils/qrBatchMatch';
+import {
+  BulkQrRecoveryPanel,
+  type StagedQrReviewRow,
+} from './BulkQrRecoveryPanel';
+import { AdminVideoPreview } from './AdminVideoPreview';
+import {
+  AdminEventTabPanel,
+  type AdminEventDraftState,
+} from './AdminEventTabPanel';
 import type {
   AspectRatioOption,
   CustomTrackRecord,
   OrderTicket,
+  PavilionEvent,
   PavilionSettings,
   SampleCodeType,
   SampleItem,
+  SampleVaultSecret,
   StudioTabType,
   ThemeConfig,
 } from '../types';
@@ -93,11 +105,14 @@ export interface AdminModalsProps {
 
   // Manage samples
   samples: SampleItem[];
+  vaultBySampleId: Record<string, SampleVaultSecret>;
   onPurgeDemos: () => void;
   onStartEditSample: (s: SampleItem) => void;
   onQuickUpdateSamplePrice: (s: SampleItem, rawPrice: string) => Promise<void> | void;
   onQuickReplaceSampleVideo: (s: SampleItem, file: File) => Promise<void> | void;
   replacingVideoId: string | null;
+  onQuickReplaceSampleQr: (s: SampleItem, files: File[]) => Promise<void> | void;
+  replacingQrId: string | null;
   onDeleteSample: (s: SampleItem) => void;
 
   // Poll config
@@ -163,6 +178,39 @@ export interface AdminModalsProps {
   onCancelBulkCloudSync: () => void;
   savingPoll: boolean;
 
+  // Bulk QR Re-upload & Smart Matching
+  samplesNeedingQr: SampleItem[];
+  scanningQrBatch: boolean;
+  uploadingQrBatch: boolean;
+  qrBatchProgress: {
+    current: number;
+    total: number;
+    label: string;
+  } | null;
+  stagedQrRows: StagedQrReviewRow[];
+  skippedNonQrCount: number;
+  skippedDuplicateQrCount: number;
+  onPickBatchQrFiles: (files: File[]) => void;
+  onChangeStagedQrRowSample: (candidateId: string, sampleId: string) => void;
+  onRemoveStagedQrRow: (candidateId: string) => void;
+  onAutoFillStagedQrOrder: (direction: 'newest_first' | 'oldest_first') => void;
+  onConfirmUploadStagedQrs: () => void;
+  onClearStagedQrs: () => void;
+  onCancelQrBatch: () => void;
+
+  // Event manager
+  activeEvent: PavilionEvent;
+  eventNowMs: number;
+  eventDraft: AdminEventDraftState;
+  setEventDraft: React.Dispatch<React.SetStateAction<AdminEventDraftState>>;
+  pendingEventQrCount: number;
+  onPickEventQrFiles: (files: File[]) => void;
+  savingEvent: boolean;
+  togglingEvent: boolean;
+  eventFormError: string;
+  onQuickToggleEventEnabled: (nextEnabled: boolean) => void;
+  onSaveEvent: (e: React.FormEvent) => void;
+
   // Settings
   settingsDraft: PavilionSettings;
   setSettingsDraft: React.Dispatch<React.SetStateAction<PavilionSettings>>;
@@ -220,11 +268,14 @@ export function AdminModals({
   onResetUploadForm,
   onPublishOrUpdateSample,
   samples,
+  vaultBySampleId,
   onPurgeDemos,
   onStartEditSample,
   onQuickUpdateSamplePrice,
   onQuickReplaceSampleVideo,
   replacingVideoId,
+  onQuickReplaceSampleQr,
+  replacingQrId,
   onDeleteSample,
   pollTitleDraft,
   setPollTitleDraft,
@@ -272,15 +323,55 @@ export function AdminModals({
   onBatchAutoMatchAlbumVideos,
   onCancelBulkCloudSync,
   savingPoll,
+  samplesNeedingQr,
+  scanningQrBatch,
+  uploadingQrBatch,
+  qrBatchProgress,
+  stagedQrRows,
+  skippedNonQrCount,
+  skippedDuplicateQrCount,
+  onPickBatchQrFiles,
+  onChangeStagedQrRowSample,
+  onRemoveStagedQrRow,
+  onAutoFillStagedQrOrder,
+  onConfirmUploadStagedQrs,
+  onClearStagedQrs,
+  onCancelQrBatch,
+  activeEvent,
+  eventNowMs,
+  eventDraft,
+  setEventDraft,
+  pendingEventQrCount,
+  onPickEventQrFiles,
+  savingEvent,
+  togglingEvent,
+  eventFormError,
+  onQuickToggleEventEnabled,
+  onSaveEvent,
   settingsDraft,
   setSettingsDraft,
   onSaveSystemSettings,
 }: AdminModalsProps) {
   const [manageQuery, setManageQuery] = useState('');
+  const [manageFilter, setManageFilter] = useState<
+    'all' | 'need_qr' | 'old_video'
+  >('all');
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
   const [selectedOrderKey, setSelectedOrderKey] = useState<string | null>(null);
   const [showSepayGuide, setShowSepayGuide] = useState(false);
+  const [uploadVideoExpanded, setUploadVideoExpanded] = useState(false);
+
+  const editingSample = useMemo(
+    () => (editingId ? samples.find((s) => s.id === editingId) || null : null),
+    [editingId, samples]
+  );
+
+  const hasUploadPreviewMedia = Boolean(
+    pendingVideoPreview ||
+      formVideoUrl.trim() ||
+      (editingSample && (editingSample.hasIdbVideo || editingSample.thumbUrl))
+  );
 
   useEffect(() => {
     if (studioTab !== 'orders') {
@@ -288,13 +379,42 @@ export function AdminModals({
     }
   }, [studioTab]);
 
+  const needingQrIdSet = useMemo(
+    () => new Set(samplesNeedingQr.map((s) => s.id)),
+    [samplesNeedingQr]
+  );
+
   const filteredManageSamples = useMemo(() => {
+    let base = samples;
+    if (manageFilter === 'need_qr') {
+      base = base.filter((s) => needingQrIdSet.has(s.id));
+    } else if (manageFilter === 'old_video') {
+      base = base.filter(
+        (s) =>
+          !s.isDemo &&
+          Boolean(
+            cloudinaryConfigured &&
+              s.videoUrl &&
+              isCloudinaryUrlOnDifferentCloud(
+                s.videoUrl,
+                settings.cloudinaryCloudName
+              )
+          )
+      );
+    }
     const q = manageQuery.trim().toLowerCase();
-    if (!q) return samples;
-    return samples.filter((s) =>
+    if (!q) return base;
+    return base.filter((s) =>
       `${s.code} ${s.title} ${s.category}`.toLowerCase().includes(q)
     );
-  }, [samples, manageQuery]);
+  }, [
+    samples,
+    manageFilter,
+    needingQrIdSet,
+    cloudinaryConfigured,
+    settings.cloudinaryCloudName,
+    manageQuery,
+  ]);
 
   const selectedOrder = useMemo(() => {
     if (!selectedOrderKey) return null;
@@ -452,6 +572,10 @@ export function AdminModals({
                     label: editingId ? '✏️ Sửa Mẫu' : '+ Đăng Mẫu',
                   },
                   { id: 'manage', label: `Kho (${samples.length})` },
+                  {
+                    id: 'event',
+                    label: activeEvent.enabled ? '🎉 Sự Kiện • Bật' : '🎉 Sự Kiện',
+                  },
                   { id: 'poll', label: '⚔️ Vote Skill' },
                   { id: 'music', label: '🎵 Góc Nhạc' },
                   { id: 'orders', label: `Đơn (${ordersInbox.length})` },
@@ -516,26 +640,79 @@ export function AdminModals({
                   />
                 </label>
 
-                {(pendingVideoPreview || formVideoUrl.trim()) && (
-                  <div className="rounded-2xl p-2.5 bg-black/40 border border-white/10 flex items-center gap-3">
-                    <video
-                      src={pendingVideoPreview || formVideoUrl.trim()}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                      preload="metadata"
-                      className="w-14 aspect-[9/16] object-cover rounded-xl bg-black"
-                    />
-                    <div className="text-[11px] space-y-0.5">
-                      <p className="text-emerald-300 font-semibold">
-                        {pendingVideoPreview
-                          ? `✓ Tệp từ máy • Thời lượng: ${detectedDuration}s`
-                          : '✓ Dùng link video ngoài (.mp4)'}
-                      </p>
-                      <p className="text-slate-400">
-                        Đã sẵn sàng đăng lên Tàng Ảnh
-                      </p>
+                {hasUploadPreviewMedia && (
+                  <div className="rounded-2xl p-3 bg-black/40 border border-white/10 space-y-2.5">
+                    <div
+                      className={
+                        uploadVideoExpanded
+                          ? 'flex flex-col items-center gap-2.5'
+                          : 'flex items-center gap-3.5'
+                      }
+                    >
+                      <AdminVideoPreview
+                        blobPreviewUrl={pendingVideoPreview}
+                        externalVideoUrl={formVideoUrl.trim()}
+                        posterThumbUrl={
+                          !pendingVideoPreview
+                            ? editingSample?.thumbUrl || ''
+                            : ''
+                        }
+                        idbVideoKey={
+                          !pendingVideoPreview &&
+                          !formVideoUrl.trim() &&
+                          editingSample?.hasIdbVideo
+                            ? `video_${editingSample.id}`
+                            : ''
+                        }
+                        idbThumbKey={
+                          !pendingVideoPreview &&
+                          editingSample?.hasIdbThumb
+                            ? `thumb_${editingSample.id}`
+                            : ''
+                        }
+                        aspect={formAspect}
+                        label={
+                          formTitle.trim() ||
+                          editingSample?.title ||
+                          'Video mẫu trưng bày'
+                        }
+                        expanded={uploadVideoExpanded}
+                        onToggleExpand={() =>
+                          setUploadVideoExpanded((prev) => !prev)
+                        }
+                        className={
+                          uploadVideoExpanded
+                            ? 'w-52 sm:w-60 rounded-2xl shadow-xl'
+                            : 'w-24 sm:w-28 shrink-0 rounded-xl shadow-md'
+                        }
+                      />
+                      <div
+                        className={`text-[11px] space-y-1.5 min-w-0 flex-1 ${
+                          uploadVideoExpanded ? 'text-center w-full' : ''
+                        }`}
+                      >
+                        <p className="text-emerald-300 font-semibold">
+                          {pendingVideoPreview
+                            ? `✓ Tệp từ máy • Thời lượng: ${detectedDuration}s`
+                            : formVideoUrl.trim()
+                            ? '✓ Dùng link video ngoài (.mp4)'
+                            : '✓ Video lưu cục bộ trên thiết bị'}
+                        </p>
+                        <p className="text-slate-400">
+                          Đã sẵn sàng đăng lên Tàng Ảnh • Tự động phát xem trước
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUploadVideoExpanded((prev) => !prev)
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[10px] font-semibold text-[#fde68a] cursor-pointer transition"
+                        >
+                          {uploadVideoExpanded
+                            ? 'Thu nhỏ khung xem'
+                            : '🔍 Phóng to xem rõ video'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1023,6 +1200,27 @@ export function AdminModals({
                     </div>
                   )}
 
+                <BulkQrRecoveryPanel
+                  activeCloudName={settings.cloudinaryCloudName || ''}
+                  cloudinaryConfigured={cloudinaryConfigured}
+                  samples={samples}
+                  samplesNeedingQr={samplesNeedingQr}
+                  scanningQrBatch={scanningQrBatch}
+                  uploadingQrBatch={uploadingQrBatch}
+                  qrBatchProgress={qrBatchProgress}
+                  stagedRows={stagedQrRows}
+                  skippedNonQrCount={skippedNonQrCount}
+                  skippedDuplicateCount={skippedDuplicateQrCount}
+                  onPickBatchQrFiles={onPickBatchQrFiles}
+                  onChangeRowSample={onChangeStagedQrRowSample}
+                  onRemoveStagedRow={onRemoveStagedQrRow}
+                  onAutoFillOrder={onAutoFillStagedQrOrder}
+                  onConfirmUploadStagedQrs={onConfirmUploadStagedQrs}
+                  onClearStagedQrs={onClearStagedQrs}
+                  onCancelQrBatch={onCancelQrBatch}
+                  onOpenCloudinarySettings={() => setStudioTab('settings')}
+                />
+
                 <div className="rounded-2xl p-3 bg-rose-950/50 border border-rose-400/35 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-rose-100">
                     Xoá nhanh các mẫu Demo mặc định:
@@ -1036,19 +1234,66 @@ export function AdminModals({
                   </button>
                 </div>
 
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => setManageFilter('all')}
+                    className={`px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap border cursor-pointer ${
+                      manageFilter === 'all'
+                        ? theme.pillActive
+                        : 'bg-black/35 border-white/10 text-slate-300'
+                    }`}
+                  >
+                    Tất cả ({samples.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManageFilter('need_qr')}
+                    className={`px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap border cursor-pointer ${
+                      manageFilter === 'need_qr'
+                        ? 'bg-purple-600 border-purple-300 text-white'
+                        : samplesNeedingQr.length > 0
+                        ? 'bg-purple-950/55 border-purple-400/40 text-purple-100'
+                        : 'bg-black/35 border-white/10 text-slate-300'
+                    }`}
+                  >
+                    📷 Cần up lại QR ({samplesNeedingQr.length})
+                  </button>
+                  {otherCloudSampleCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setManageFilter('old_video')}
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap border cursor-pointer ${
+                        manageFilter === 'old_video'
+                          ? 'bg-amber-600 border-amber-300 text-white'
+                          : 'bg-amber-950/55 border-amber-400/40 text-amber-100'
+                      }`}
+                    >
+                      ⚠️ Video Cloud cũ ({otherCloudSampleCount})
+                    </button>
+                  )}
+                </div>
+
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
-                    aria-label="Tìm mẫu trong kho để cập nhật giá"
+                    aria-label="Tìm mẫu trong kho để cập nhật giá hoặc thay QR"
                     value={manageQuery}
                     onChange={(e) => setManageQuery(e.target.value)}
-                    placeholder="Tìm nhanh mã #S74 hoặc tên skill để đổi giá..."
+                    placeholder="Tìm nhanh mã #S74 hoặc tên skill để đổi giá / thay QR..."
                     className={`w-full rounded-full pl-8 pr-3.5 py-2 text-xs text-white placeholder-slate-400 outline-none border ${theme.subCardBg}`}
                   />
                 </div>
 
                 <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                  {filteredManageSamples.length === 0 ? (
+                    <div
+                      className={`rounded-2xl p-4 text-center text-slate-400 border ${theme.subCardBg}`}
+                    >
+                      Không có mẫu nào trong bộ lọc này.
+                    </div>
+                  ) : null}
                   {filteredManageSamples.map((s) => {
                     const currentPriceStr =
                       s.price && s.price > 0 ? String(Math.floor(s.price)) : '';
@@ -1069,47 +1314,103 @@ export function AdminModals({
                           settings.cloudinaryCloudName
                         )
                     );
+                    const qrStatus = getSampleQrCloudStatus(
+                      s,
+                      vaultBySampleId[s.id],
+                      settings.cloudinaryCloudName
+                    );
                     const isReplacingThisVideo = replacingVideoId === s.id;
+                    const isReplacingThisQr = replacingQrId === s.id;
 
                     return (
                       <div
                         key={s.id}
-                        className={`rounded-2xl p-2.5 border space-y-2 ${theme.subCardBg}`}
+                        className={`rounded-2xl p-3 border space-y-2 ${theme.subCardBg}`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="font-bold text-white truncate">
-                              {s.code} • {s.title}
-                            </p>
-                            <p className="text-[10px] text-slate-400 flex items-center gap-1 flex-wrap">
-                              <span>
-                                {s.category} •{' '}
-                                {s.codeType === 'none'
-                                  ? 'Chỉ trưng bày'
-                                  : s.codeType === 'vip_locked'
-                                  ? '🔒 VIP'
-                                  : '🎲 Có code'}
+                        <div className="space-y-1">
+                          <p className="font-bold text-white text-xs leading-snug break-words">
+                            <span className="text-[#fde68a] font-mono">
+                              {s.code}
+                            </span>{' '}
+                            • {s.title}
+                          </p>
+                          <p className="text-[10px] text-slate-400 flex items-center gap-1.5 flex-wrap">
+                            <span>
+                              {s.category} •{' '}
+                              {s.codeType === 'none'
+                                ? 'Chỉ trưng bày'
+                                : s.codeType === 'vip_locked'
+                                ? '🔒 VIP'
+                                : '🎲 Có code'}
+                            </span>
+                            <span>•</span>
+                            {isOnOldCloud ? (
+                              <span className="text-amber-300 font-semibold">
+                                ⚠️ Video cũ
                               </span>
-                              <span>•</span>
-                              {isOnOldCloud ? (
-                                <span className="text-amber-300 font-semibold">
-                                  ⚠️ Cloud cũ
-                                </span>
-                              ) : s.videoUrl ? (
-                                <span className="text-emerald-300 font-semibold">
-                                  ✓ Cloud mới
-                                </span>
-                              ) : (
-                                <span>
-                                  {s.isCloudSynced ? '☁️ Đám mây' : '📱 Cục bộ'}
-                                </span>
-                              )}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
+                            ) : s.videoUrl ? (
+                              <span className="text-emerald-300 font-semibold">
+                                ✓ Video mới
+                              </span>
+                            ) : (
+                              <span>
+                                {s.isCloudSynced ? '☁️ Đám mây' : '📱 Cục bộ'}
+                              </span>
+                            )}
+                            <span>•</span>
+                            {qrStatus.state === 'old_cloud' ? (
+                              <span className="text-amber-300 font-semibold">
+                                ⚠️ QR Cloud cũ ({qrStatus.qrCount})
+                              </span>
+                            ) : qrStatus.state === 'missing_qr' ? (
+                              <span className="text-rose-300 font-semibold">
+                                ⚠️ Chưa có QR
+                              </span>
+                            ) : qrStatus.state === 'ready' ? (
+                              <span className="text-emerald-300 font-semibold">
+                                ✓ QR mới ({qrStatus.qrCount})
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">
+                                Không kèm QR
+                              </span>
+                            )}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <label
+                              aria-label={`Thay ảnh mã QR nhanh cho mẫu ${s.code}`}
+                              className={`px-3 h-8 rounded-full text-[10px] font-bold inline-flex items-center gap-1 transition ${
+                                isReplacingThisQr
+                                  ? 'bg-purple-600/40 text-purple-100 opacity-75 cursor-wait'
+                                  : qrStatus.needsQrRecovery
+                                  ? 'bg-purple-600 hover:bg-purple-500 text-white cursor-pointer shadow'
+                                  : 'bg-white/10 hover:bg-white/20 text-purple-200 cursor-pointer'
+                              }`}
+                            >
+                              <span>
+                                {isReplacingThisQr ? 'Đang tải...' : '📷 Thay QR'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                disabled={Boolean(replacingQrId)}
+                                onChange={(e) => {
+                                  const picked = Array.from(e.target.files || []);
+                                  e.target.value = '';
+                                  if (picked.length > 0) {
+                                    void onQuickReplaceSampleQr(s, picked);
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                            </label>
                             <label
                               aria-label={`Thay video nhanh cho mẫu ${s.code}`}
-                              className={`px-2.5 h-8 rounded-full text-[10px] font-bold inline-flex items-center gap-1 transition ${
+                              className={`px-3 h-8 rounded-full text-[10px] font-bold inline-flex items-center gap-1 transition ${
                                 isReplacingThisVideo
                                   ? 'bg-amber-600/40 text-amber-100 opacity-75 cursor-wait'
                                   : isOnOldCloud
@@ -1137,11 +1438,14 @@ export function AdminModals({
                                 className="hidden"
                               />
                             </label>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
                               aria-label={`Sửa mẫu ${s.code}`}
                               onClick={() => onStartEditSample(s)}
-                              className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-amber-200 cursor-pointer"
+                              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-amber-200 cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
@@ -1149,7 +1453,7 @@ export function AdminModals({
                               type="button"
                               aria-label={`Xoá mẫu ${s.code}`}
                               onClick={() => onDeleteSample(s)}
-                              className="w-8 h-8 rounded-full bg-rose-500/20 flex items-center justify-center text-rose-300 cursor-pointer"
+                              className="w-8 h-8 rounded-full bg-rose-500/20 hover:bg-rose-500/30 flex items-center justify-center text-rose-300 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1210,6 +1514,27 @@ export function AdminModals({
                   })}
                 </div>
               </div>
+            )}
+
+            {/* TAB SỰ KIỆN */}
+            {studioTab === 'event' && (
+              <AdminEventTabPanel
+                theme={theme}
+                activeEvent={activeEvent}
+                nowMs={eventNowMs}
+                draft={eventDraft}
+                setDraft={setEventDraft}
+                pendingEventQrCount={pendingEventQrCount}
+                onPickEventQrFiles={onPickEventQrFiles}
+                samples={samples}
+                vaultBySampleId={vaultBySampleId}
+                cloudinaryConfigured={cloudinaryConfigured}
+                savingEvent={savingEvent}
+                togglingEvent={togglingEvent}
+                eventFormError={eventFormError}
+                onQuickToggleEventEnabled={onQuickToggleEventEnabled}
+                onSaveEvent={onSaveEvent}
+              />
             )}
 
             {/* TAB 3: VOTE SKILL */}
@@ -1317,18 +1642,13 @@ export function AdminModals({
                     {(leftPollPreviewUrl ||
                       pollLeftVideoUrlDraft.trim() ||
                       pollVideoUrls.left) && (
-                      <video
-                        src={
-                          leftPollPreviewUrl ||
-                          pollLeftVideoUrlDraft.trim() ||
-                          pollVideoUrls.left
+                      <AdminVideoPreview
+                        blobPreviewUrl={leftPollPreviewUrl}
+                        externalVideoUrl={
+                          pollLeftVideoUrlDraft.trim() || pollVideoUrls.left
                         }
-                        autoPlay
-                        loop
-                        muted
-                        playsInline
-                        preload="metadata"
-                        className="w-full aspect-[9/16] object-cover rounded-xl bg-black"
+                        label={pollLeftNameDraft.trim() || 'Video Mẫu 1'}
+                        className="w-full rounded-xl"
                       />
                     )}
                   </div>
@@ -1370,18 +1690,13 @@ export function AdminModals({
                     {(rightPollPreviewUrl ||
                       pollRightVideoUrlDraft.trim() ||
                       pollVideoUrls.right) && (
-                      <video
-                        src={
-                          rightPollPreviewUrl ||
-                          pollRightVideoUrlDraft.trim() ||
-                          pollVideoUrls.right
+                      <AdminVideoPreview
+                        blobPreviewUrl={rightPollPreviewUrl}
+                        externalVideoUrl={
+                          pollRightVideoUrlDraft.trim() || pollVideoUrls.right
                         }
-                        autoPlay
-                        loop
-                        muted
-                        playsInline
-                        preload="metadata"
-                        className="w-full aspect-[9/16] object-cover rounded-xl bg-black"
+                        label={pollRightNameDraft.trim() || 'Video Mẫu 2'}
+                        className="w-full rounded-xl"
                       />
                     )}
                   </div>
@@ -2270,6 +2585,27 @@ export function AdminModals({
                         )}
                       </div>
                     )}
+
+                  {cloudinaryConfigured && samplesNeedingQr.length > 0 && (
+                    <div className="rounded-xl p-2.5 bg-purple-950/60 border border-purple-400/40 space-y-2">
+                      <p className="text-[11px] text-purple-100 leading-relaxed">
+                        📷 Phát hiện <strong>{samplesNeedingQr.length}</strong> mẫu
+                        đang có ảnh Mã QR ở Cloud cũ (hoặc bị thiếu ảnh QR). Sang tab{' '}
+                        <strong>Kho</strong> để chọn nhiều ảnh QR từ Album &amp; tự
+                        động lọc ghép hàng loạt lên Cloud mới!
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManageFilter('need_qr');
+                          setStudioTab('manage');
+                        }}
+                        className="w-full py-2 px-3 rounded-full bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white font-bold cursor-pointer shadow"
+                      >
+                        📷 Mở Kho Mẫu — Up Lại Hàng Loạt Ảnh QR ({samplesNeedingQr.length} mẫu)
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">

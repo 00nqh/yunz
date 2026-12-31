@@ -268,6 +268,75 @@
         "role": { "type": "string", "enum": ["admin"] }
       },
       "required": ["email", "role"]
+    },
+    "PavilionEvent": {
+      "title": "PavilionEvent",
+      "description": "Public time-windowed pavilion event announcement and category-isolated Skill, Intro, and Pj discount rules managed by Admin.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enabled": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "startAt": { "type": "string", "format": "date-time" },
+        "endAt": { "type": "string", "format": "date-time" },
+        "startAtMs": { "type": "integer" },
+        "endAtMs": { "type": "integer" },
+        "mode": { "type": "string", "enum": ["share_code", "bulk_discount", "both"] },
+        "hideWhenEnded": { "type": "boolean" },
+        "skillDiscountEnabled": { "type": "boolean" },
+        "discountMinQty": { "type": "integer" },
+        "discountFromPriceK": { "type": "integer" },
+        "discountToPriceK": { "type": "integer" },
+        "discountScope": { "type": "string", "enum": ["flat_price", "exact_price", "min_price", "amount_off"] },
+        "introDiscountEnabled": { "type": "boolean" },
+        "introDiscountMinQty": { "type": "integer" },
+        "introDiscountFromPriceK": { "type": "integer" },
+        "introDiscountToPriceK": { "type": "integer" },
+        "introDiscountScope": { "type": "string", "enum": ["flat_price", "exact_price", "min_price", "amount_off"] },
+        "pjDiscountEnabled": { "type": "boolean" },
+        "pjDiscountMinQty": { "type": "integer" },
+        "pjDiscountFromPriceK": { "type": "integer" },
+        "pjDiscountToPriceK": { "type": "integer" },
+        "pjDiscountScope": { "type": "string", "enum": ["flat_price", "exact_price", "min_price", "amount_off"] },
+        "shareLabel": { "type": "string", "maxLength": 140 },
+        "sharePreviewVideoUrl": { "type": "string", "maxLength": 1500 },
+        "hasShareReward": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "eventId",
+        "enabled",
+        "title",
+        "description",
+        "startAt",
+        "endAt",
+        "startAtMs",
+        "endAtMs",
+        "mode",
+        "hideWhenEnded",
+        "discountMinQty",
+        "discountFromPriceK",
+        "discountToPriceK",
+        "discountScope",
+        "shareLabel",
+        "sharePreviewVideoUrl",
+        "hasShareReward",
+        "updatedAt"
+      ]
+    },
+    "PavilionEventReward": {
+      "title": "PavilionEventReward",
+      "description": "Time-locked event share-code reward assets (QR image URLs, Drive link, note) readable by visitors strictly while request.time is within /events/active [startAt, endAt].",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "qrUrls": { "type": "array", "description": "Up to 10 external event QR image URLs" },
+        "drvUrl": { "type": "string", "maxLength": 1500 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "qrUrls", "drvUrl", "note", "updatedAt"]
     }
   },
   "firestore": {
@@ -310,6 +379,14 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminMember" },
       "description": "Trusted RBAC allowlist for additional admin UIDs; never client-writable."
+    },
+    "/events/active": {
+      "schema": { "$ref": "#/entities/PavilionEvent" },
+      "description": "Publicly readable active/upcoming pavilion event metadata and bulk discount rules; writable strictly by Admin."
+    },
+    "/events/active_reward": {
+      "schema": { "$ref": "#/entities/PavilionEventReward" },
+      "description": "Time-locked event shared code assets; readable by visitors strictly when /events/active is enabled in share_code/both mode and request.time is within [startAt, endAt]."
     }
   }
 }
